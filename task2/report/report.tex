@@ -1,0 +1,498 @@
+% IRIE 2026 final report -- Task 2 (short video retrieval) and Research Exploration.
+% Same layout as the Task 1 report. All numbers come from results/analysis.json (src/analysis.py) and
+% results/efficiency.json (src/benchmark_efficiency.py).
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=1.9cm,columnsep=0.75cm]{geometry}
+\usepackage{times}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\mrr}{MRR@10}
+
+\title{IRIE 2026 Final Report, Task 2 (Short Video Retrieval):\\ Describe Once, Verify on Demand}
+\author{\todo{Team name} \\ \todo{Member 1 (student ID)}, \todo{Member 2 (student ID)}, \todo{Member 3 (student ID)}}
+\date{}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+We describe our system for Task~2 of IRIE 2026: given a free-text description of a short video that someone
+remembers, rank the 10 most likely videos out of a closed corpus of 3{,}193 short vertical videos. All models are
+open-weight and run locally on one RTX~4090. Speech alone is a weak signal: dense retrieval over Whisper
+transcripts scores 0.288 \mrr{} on the 166 labelled queries, because 39\% of the target videos have no usable
+speech. Our system first turns every video into text once, with an ASR transcript and a 300-word description
+written by Qwen3-VL-8B from 32 frames, and retrieves over these documents with dense and BM25 scores (0.729). At
+query time, the same vision-language model watches each of the top-40 candidates together with the query and
+answers ``Yes'' or ``No''. Its answer probability, fused with the first-stage score, lifts \mrr{} to 0.894, and a
+64-frame second look at the top 5 gives 0.900 (0.894 out-of-fold). In the research exploration we ask where a
+fixed VLM should spend its compute. Describing every video once accounts for +0.44 \mrr{} over speech-only
+retrieval, and verifying candidates at query time for a further +0.17 (95\% CI [+0.12, +0.22]). Query expansion
+with an LLM, a second judging prompt and adding transcript scores to the fusion did not help.
+\end{abstract}
+
+%======================================================================
+\section{Task 2: Short Video Retrieval}
+%======================================================================
+
+\paragraph{Task and data.}
+The corpus has 3{,}193 short vertical videos (37.0\,h in total). Durations range from 3.7\,s to 180\,s, with a
+median of 34.8\,s, and the videos come with no text. A query describes one video in one sentence of 4 to 45 words
+(about 21 on average). It may describe what is shown, what is said, or both, and it is often indirect:
+``Basically canary in a coal mine, but for a city's drinking water'', or ``the boot-shaped country'' for Italy.
+There are 106 training, 60 development and 176 test queries, and each has exactly one correct video. The
+organisers state that the dev and test queries come from the same distribution, and that about one third of them
+belong to video categories that have no training queries. Systems are scored by \mrr{}.
+
+\paragraph{Evaluation protocol.}
+We report \mrr{} on the 166 labelled train and dev queries. Since the system has hardly any trained parameters,
+we used train and dev together to choose its few settings (fusion weights, $\alpha$, $K$). A number is therefore
+\emph{in-sample} unless marked otherwise. We report two honest estimates for the tuned settings:
+\emph{out-of-fold} (OOF), where each query is scored with the setting chosen on the other four folds of a 5-fold
+split of the 166 queries, and \emph{train$\to$dev}, where the setting is chosen on train and scored on dev.
+Confidence intervals come from a paired bootstrap over queries (10{,}000
+resamples)~\cite{efron1993bootstrap}. With 166 queries, one query moved from rank~2 to rank~1 changes \mrr{} by
+0.003, so differences below about 0.01 are not meaningful.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A comparison of zero-shot baselines over two modalities (speech and visual description), two retrieval
+models (BM25 and dense) and four query representations (Section~\ref{sec:baselines}).
+\item A \emph{describe-once} index: one long, structured description per video, written by a VLM that sees 32
+frames and the transcript. It is the largest single gain (+0.44 over speech-only retrieval).
+\item A \emph{verify-on-demand} reranker that uses the same VLM as a pointwise Yes/No judge on the video itself,
+plus a 64-frame second pass on the top 5. It adds +0.17 \mrr{} with no training.
+\item A measured efficiency analysis with an accuracy--cost curve over the reranking depth $K$
+(Section~\ref{sec:eff}).
+\item Negative results (LLM query expansion, a second judging prompt, transcript scores in the fusion) and an
+error analysis showing that most remaining errors are confusions between near-duplicate videos
+(Section~\ref{sec:research}).
+\end{enumerate}
+
+\subsection{Baselines Explored and Compared}
+\label{sec:baselines}
+Every baseline scores all 3{,}193 videos for each query and needs no training. The transcripts and descriptions
+are produced as in Section~\ref{sec:method} (steps 1 and 2). Dense retrieval uses Qwen3-Embedding-4B
+\cite{qwen3embedding} with a task instruction on the query side; BM25~\cite{robertson2009bm25} uses lower-cased
+word tokens without stop words.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Baseline (zero-shot) & train & dev & all & R@40 \\
+\midrule
+Random & \multicolumn{3}{c}{0.001} & -- \\
+\midrule
+\multicolumn{5}{l}{\emph{Speech: Whisper transcript (En.\ translation)}} \\
+BM25 & 0.131 & 0.164 & 0.143 & 0.361 \\
+Dense (max over En.\ / original) & 0.285 & 0.293 & 0.288 & 0.470 \\
+\midrule
+\multicolumn{5}{l}{\emph{Vision: Qwen3-VL description (desc.)}} \\
+BM25, desc. & 0.525 & 0.513 & 0.521 & 0.940 \\
+BM25, desc.\ + transcript & 0.547 & 0.537 & 0.543 & 0.934 \\
+Dense, desc. & 0.640 & 0.731 & 0.672 & 0.964 \\
+Dense, desc.\ + transcript & \textbf{0.679} & 0.725 & \textbf{0.695} & \textbf{0.970} \\
+\midrule
+\multicolumn{5}{l}{\emph{Query representation (dense, desc.\ + transcript)}} \\
+Raw query, no instruction & 0.607 & 0.684 & 0.635 & 0.958 \\
+HyDE expansion as query & 0.638 & 0.673 & 0.651 & 0.946 \\
+HyDE expansion as document & 0.575 & 0.540 & 0.562 & 0.940 \\
+BM25, query + HyDE expansion & 0.614 & 0.634 & 0.621 & 0.976 \\
+\bottomrule
+\end{tabular}
+\caption{Single-source baselines (\mrr{}; R@40: share of queries whose answer is in the top 40, all 166 queries).
+``Raw query'' with the instruction is the bold row. HyDE: a hypothetical description of the video written by
+Qwen3-8B from the query~\cite{gao2023hyde}.}
+\label{tab:baselines}
+\end{table}
+
+Table~\ref{tab:baselines} supports three findings.
+\begin{itemize}
+\item \textbf{Speech is a weak and incomplete signal.} Whisper finds no speech in 711 videos, and after removing
+hallucinated segments 2{,}199 videos have usable speech. The target video has no usable speech for 64 of the 166
+labelled queries (39\%), so speech-only retrieval cannot find them at all and its R@40 stays at 0.47. Even when the
+target has speech, queries mostly describe what is \emph{shown} (``a big orange cat knocks a cup of coffee over
+the woman at the desk'').
+\item \textbf{A generated visual description is the right document.} The same dense retriever scores 0.672 on the
+descriptions, against 0.288 on transcripts, and the answer is in the top 40 for 96\% of the queries. Appending the
+transcript to the description helps a little (0.695); scoring the transcript separately does not
+(Section~\ref{sec:method}).
+\item \textbf{The raw query beats every rewritten form.} The task instruction is worth +0.06. A HyDE-style
+expansion~\cite{gao2023hyde} by Qwen3-8B~\cite{qwen3} (thinking disabled) is worse than the raw query in every role, although
+BM25 over the query plus its expansion has the highest R@40 (0.976). The expansions mostly paraphrase the query
+and rarely resolve its indirect references: ``a blue hedgehog fighting a crocodile that can fly'' stays a blue
+hedgehog instead of becoming Sonic.
+\end{itemize}
+
+\subsection{Final Method}
+\label{sec:method}
+Figure~\ref{fig:pipeline} shows the pipeline. The corpus side (steps 1--2) runs once. Each query then costs one
+embedding, BM25 scoring and $K{+}5$ VLM forward passes that produce a single token each.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1cm, y=1cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=2.5pt},
+  data/.style={box, fill=gray!12}, learn/.style={box, fill=orange!25}, arr/.style={-{Stealth[length=1.6mm]}},
+  lab/.style={font=\tiny, text=black!60, fill=white, inner sep=1pt}]
+% corpus side
+\node[data] (vid)  at (0,1.35)    {Video corpus\\3{,}193 clips};
+\node[box]  (asr)  at (2.75,1.35) {faster-whisper large-v3\\ASR + translation to En.};
+\node[box]  (vlm)  at (6.35,1.35) {Qwen3-VL-8B (FP8), 32 frames\\+ transcript $\to$ structured\\300-word description};
+\node[box]  (emb)  at (10.15,1.35) {Qwen3-Emb.-4B (desc.;\\desc.+transcript) + BM25};
+\node[data] (idx)  at (13.55,1.35) {Cached index\\(2 dense + 1 sparse)};
+% query side
+\node[data]  (q)   at (0,-0.6)     {Query};
+\node[box]   (enc) at (2.75,-0.6)  {Qwen3-Emb.-4B, instructed\\+ BM25 tokens};
+\node[learn] (fs)  at (6.35,-0.6)  {First stage: z-score fusion\\$z_\text{desc}+z_\text{desc+tr}+0.3\,z_\text{BM25}$\\$\to$ top-40};
+\node[learn] (rr)  at (10.15,-0.6) {Qwen3-VL judge per candidate\\(its 32 frames + transcript):\\$\log\frac{P(\text{Yes})}{P(\text{No})}+\alpha\,z_\text{first}$, $\alpha{=}0.5$};
+\node[box]   (sp)  at (13.55,-0.6) {Top-5: 64-frame judge,\\mean with pass 1};
+\node[data]  (out) at (16.2,-0.6)  {Top-10};
+\draw[arr] (vid) -- (asr); \draw[arr] (asr) -- (vlm); \draw[arr] (vlm) -- (emb); \draw[arr] (emb) -- (idx);
+\draw[arr] (q) -- (enc); \draw[arr] (enc) -- (fs); \draw[arr] (fs) -- (rr); \draw[arr] (rr) -- (sp);
+\draw[arr] (sp) -- (out);
+\draw[arr] (idx.south) -- ++(0,-0.55) -| node[lab, pos=0.25, above] {document embeddings and BM25 index} (fs.north);
+\end{tikzpicture}
+\caption{Final Task~2 pipeline. Grey: input and cached corpus-side data. White: frozen open-weight models. Orange:
+the only parts that depend on the labels. Nothing is trained by gradient descent; three fusion weights, the
+reranking depth $K=40$ and the fusion weight $\alpha$ were chosen on the labelled queries.}
+\label{fig:pipeline}
+\end{figure*}
+
+\paragraph{1. Speech transcription.}
+faster-whisper~\cite{fasterwhisper} runs Whisper large-v3~\cite{radford2023whisper} in fp16 with batched
+inference, voice-activity filtering and no conditioning on previous text. Speech that is not English is also
+translated to English with Whisper's translation task. The transcripts cover 33 languages, mostly English (1{,}563
+videos), Japanese (300), Chinese (288) and Hindi (185). We drop repeated segments, known hallucinations (``Thank you
+for watching'') and transcripts of fewer than 40 characters with a language probability below 0.5, which are
+usually music.
+
+\paragraph{2. Describe once: VLM descriptions.}
+Qwen3-VL-8B-Instruct~\cite{qwen3vl} (FP8 weights) served with vLLM~\cite{kwon2023vllm} watches 32 uniformly sampled
+frames of each video at its native resolution (360$\times$640) and reads the cleaned transcript, which is given as
+context only. The prompt asks for sections on the format, the people and objects with distinguishing details, the
+setting, the events in order, all on-screen text translated to English, and the topic, in about 350 words
+(greedy decoding, repetition penalty 1.05, frequency penalty 0.3, at most 768 tokens). The descriptions average
+304 words. Two settings mattered in development:
+\begin{itemize}
+\item In vLLM, Qwen3-VL's \texttt{max\_pixels} budget applies to the whole clip rather than to each frame. A
+per-frame budget therefore shrank every frame, and the model then invented content (a hydraulic press became ``a
+metal rod''). We set the budget to $32\times360\times640$ pixels.
+\item Greedy decoding sometimes looped through long lists of items. A frequency penalty and the instruction to
+avoid exhaustive lists removed all loops: 3{,}192 of the 3{,}193 descriptions end normally.
+\end{itemize}
+
+\paragraph{3. First-stage retrieval.}
+Each video has two documents, the description and the description followed by the transcript. Both are embedded
+with Qwen3-Embedding-4B, and the second is also indexed with BM25. The query is embedded with the instruction
+``Given a description of a short video someone remembers, retrieve the description of that video''. Each of the
+three scores is z-normalised over the corpus per query, and the first-stage score is
+$z_\text{desc}+z_\text{desc+tr}+0.3\,z_\text{BM25}$. The weights are the best of a grid of 96 combinations, which also
+included a separate transcript score; the best combinations gave it weight 0.
+
+\paragraph{4. Verify on demand: VLM judge.}
+For each of the top-$K$ candidates ($K=40$), the same Qwen3-VL model receives the video (32 frames), its transcript
+and the question ``Someone is trying to find a short video they remember. Their description: [query]. Is this
+video the one they are describing? \dots Answer with only Yes or No.'' The score is
+$s_\text{judge}=\log P(\text{Yes})-\log P(\text{No})$ where each probability is summed over the case and whitespace variants of the word among the top-20
+log-probabilities of the first output token,
+in the spirit of pointwise yes/no rerankers~\cite{nogueira2020monot5}. The video and transcript come first in the
+prompt, and the pairs are sorted by video, so vLLM's prefix cache can reuse a video's encoding across queries.
+The final score of a candidate is $s_\text{judge} + \alpha\, z_\text{first}$, where $z_\text{first}$ is the
+first-stage score standardised over the top 50, and $\alpha=0.5$. Candidates below $K$ keep their first-stage order.
+
+\paragraph{5. Second look at the top 5.}
+The five best candidates are judged once more with 64 frames, so that short events are less likely to fall
+between sampled frames. Their $s_\text{judge}$ becomes the mean of the 32- and 64-frame judgments before re-sorting.
+
+\subsection{Results}
+Table~\ref{tab:progress} traces the development. The describe-once index is the largest step (+0.44), the
+verify-on-demand reranker the second largest (+0.17). Both are significant by a wide margin. The later refinements
+(deeper $K$, the 64-frame second look) are each worth about one query in 166 and are not significant on their own.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+System & train & dev & all & OOF \\
+\midrule
+Random & \multicolumn{3}{c}{0.001} & -- \\
+Speech only: dense over transcripts & 0.285 & 0.293 & 0.288 & -- \\
+Dense over VLM descriptions & 0.640 & 0.731 & 0.672 & -- \\
++ desc.\ + transcript doc., BM25 & 0.704 & 0.774 & 0.729 & 0.716 \\
++ VLM judge on top-20 & 0.857 & 0.922 & 0.881 & -- \\
++ judge on top-40 & 0.870 & 0.936 & 0.894 & 0.865 \\
++ 64-frame look at top-5 (\textbf{final}) & \textbf{0.876} & \textbf{0.942} & \textbf{0.900} & \textbf{0.894} \\
+\bottomrule
+\end{tabular}
+\caption{Development of the system (\mrr{}). ``all'' is in-sample over the 166 labelled queries. OOF: settings
+chosen by 5-fold CV over the 166 queries, among all first-stage weights (fourth row), among $K\in\{10,20,30,40\}$
+and 7 values of $\alpha$ (sixth row), and additionally with the 64-frame pass (last row).
+Train$\to$dev \mrr{} of the final system: 0.931. Final R@1 is 0.861 (all) and 0.900 (dev).}
+\label{tab:progress}
+\end{table}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Comparison (166 queries) & $\Delta$\mrr{} & 95\% CI \\
+\midrule
+Speech-only dense $\to$ first stage & +0.441 & [+0.367, +0.515] \\
+Dense, desc.\ $\to$ first stage & +0.057 & [+0.022, +0.092] \\
+First stage $\to$ judge, $K{=}40$ & +0.165 & [+0.115, +0.218] \\
+Judge alone $\to$ + $\alpha z_\text{first}$ & +0.012 & [$-$0.008, +0.032] \\
+$K{=}20 \to K{=}40$ & +0.013 & [$-$0.006, +0.037] \\
++ 64-frame look at top-5 & +0.006 & [$-$0.001, +0.016] \\
+\midrule
+First stage + transcript score & $-$0.020 & [$-$0.040, $-$0.002] \\
++ HyDE expansion in first stage & +0.011 & [$-$0.009, +0.033] \\
+\quad and reranked ($K{=}40$) & $-$0.002 & [$-$0.010, +0.004] \\
++ second prompt at top-5 & $-$0.002 & [$-$0.013, +0.008] \\
+\bottomrule
+\end{tabular}
+\caption{Ablations with paired bootstrap 95\% CIs over the 166 labelled queries (in-sample settings). Lower block:
+components we tried and dropped.}
+\label{tab:ablation}
+\end{table}
+
+Table~\ref{tab:ablation} gives the ablations with confidence intervals.
+\begin{itemize}
+\item \textbf{The judge alone is already strong.} Used alone at $K=40$, it scores 0.882. Adding the first-stage
+score gives +0.012, which is not significant but is positive for every $K$ and every $\alpha \in (0, 1.5]$, so we
+kept it.
+\item \textbf{Fusion beats a single dense source.} The two documents plus BM25 improve on the best single source
+by +0.057, which is significant. A separate transcript score significantly \emph{hurts} ($-$0.020): its z-scores
+are meaningless for the 31\% of videos without speech, and the transcript already sits inside the description
+document.
+\item \textbf{Three ideas did not help} (lower block). HyDE expansion raised first-stage R@40 from 0.970 to 0.982 (two
+queries), but after reranking the system was no better. A second judging prompt that asks to
+check every detail ranked the top 5 almost like the first prompt, so averaging the two added nothing.
+\end{itemize}
+
+\paragraph{Generalisation.}
+The settings transfer from train to dev. Chosen on train alone, the first stage scores 0.764 on dev and the final
+system 0.931, against 0.774 and 0.942 with settings chosen on all 166 queries. OOF estimates are 0.006--0.029 below the
+in-sample ones; we take 0.894 as our estimate for unseen queries. Dev scores are higher than train scores at every
+stage, so the categories without training queries are not obviously harder. One caveat: during prompt development
+we inspected the descriptions of 12 dev answer videos. On the Kaggle leaderboard the final submission scores
+\todo{public score} (public) and \todo{private score} (private).
+
+\subsection{Efficiency Analysis}
+\label{sec:eff}
+\input{efficiency_table.tex}
+
+%======================================================================
+\section{Research Exploration: Describe Once or Verify on Demand?}
+\label{sec:research}
+%======================================================================
+
+\subsection{Introduction and Motivation}
+Looking for a half-remembered video is a known-item, ``tip-of-the-tongue'' search~\cite{arguello2021tot}. The
+searcher remembers a scene, a joke or a twist rather than keywords, and many videos in a closed collection look
+alike: several hydraulic-press videos, several pottery-wheel fail compilations, several Smash Bros tutorials about
+the same character. A vision-language model (VLM) can be used in two places. At \emph{indexing time}, it describes
+every video once, without knowing what will be asked; the description must anticipate every detail a future query
+might mention. At \emph{query time}, it can verify a few candidates against the actual query, looking for exactly
+the details that matter, but at a cost per query and per candidate. With a single 24\,GB GPU and one 8B VLM, we
+wanted to know how the two uses compare.
+
+\subsection{Research Questions}
+\begin{description}
+\item[RQ1] With one fixed open VLM, how much does each use contribute: describing every video once for text
+retrieval, or verifying the top candidates against the query? How does verification scale with its depth $K$ and
+the number of frames?
+\item[RQ2] What limits the combined system? Is it missing speech, candidate recall, query understanding, or
+confusions between similar videos?
+\end{description}
+
+\subsection{Methodology}
+Both uses rely on the same Qwen3-VL-8B model and the same frame sampling, so the comparison isolates where the
+model is applied. We measure:
+\begin{itemize}
+\item \textbf{Describe once:} first-stage \mrr{} and R@$K$ over the descriptions, against speech-only retrieval.
+\item \textbf{Verify on demand:} the judge alone ($\alpha=0$) and fused with the first stage, for
+$K\in\{10,20,30,40\}$, with 32 frames, and with 64 frames on the top 5.
+\item \textbf{Judge behaviour:} the share of ``Yes'' answers ($s_\text{judge}>0$) for correct and incorrect
+candidates, and the within-query AUC, i.e.\ how often the correct candidate is scored above an incorrect one.
+\item \textbf{Errors (RQ2):} the rank of the answer in the final system, grouped by property of the query and of the
+target video.
+\end{itemize}
+Costs are the measured per-pair times of Section~\ref{sec:eff}.
+
+\subsection{Experiments and Results}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.98\columnwidth, height=4.6cm, xlabel={reranking depth $K$ (VLM calls per query)},
+  ylabel={\mrr{} (166 queries)}, xtick={0,10,20,30,40}, ymin=0.70, ymax=0.92, xmin=-2, xmax=42,
+  legend pos=south east, legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.8},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}, grid=major, grid style={gray!20}]
+\addplot[mark=*, thick, orange!80!black] coordinates {(10,0.8645) (20,0.8808) (30,0.8902) (40,0.8939)};
+\addlegendentry{judge + $0.5\,z_\text{first}$}
+\addplot[mark=square*, thick, blue!70!black] coordinates {(10,0.8514) (20,0.8687) (30,0.8787) (40,0.8821)};
+\addlegendentry{judge alone}
+\addplot[mark=triangle*, only marks, red!70!black, mark size=3pt] coordinates {(40,0.8999)};
+\addlegendentry{+ 64-frame look at top-5}
+\addplot[dashed, black!60, domain=0:40] {0.7291};
+\addlegendentry{first stage only ($K=0$)}
+\end{axis}
+\end{tikzpicture}
+\caption{RQ1: accuracy of query-time verification as a function of its depth (in-sample). The first stage
+already contains the answer in its top 10 for 90\% of the queries and in its top 40 for 97\%.}
+\label{fig:k}
+\end{figure}
+
+\paragraph{RQ1.} Both uses of the VLM pay off, and they are complementary (Table~\ref{tab:ablation},
+Figure~\ref{fig:k}).
+\begin{itemize}
+\item \textbf{Describing once makes the corpus searchable.} It lifts \mrr{} from 0.288 to 0.729 and the share
+of answers in the top 40 from 0.47 to 0.97. Without it, verification would be pointless: no candidate list built
+from speech contains the answer for 39\% of the queries.
+\item \textbf{Verifying on demand fixes the order.} The judge moves R@1 from 0.651 to 0.849 (0.861 with the
+second look). It is a very
+discriminative pointwise scorer: it says ``Yes'' to 87\% of the correct candidates and to only 4.4\% of the
+6{,}479 incorrect ones, and its within-query AUC is 0.988. This is not true of all such judges; in Task~1 our
+audio-LLM judge said ``Yes'' to 96\% of all pairs. Here the question is about one specific video, and the
+query is a description of what the model can see.
+\item \textbf{Depth has diminishing returns.} Each step of 10 candidates adds less: +0.016, +0.009, +0.004 from
+$K=10$ to $40$, while the cost grows linearly. $K=10$ already keeps 82\% of the gain of $K=40$ over the first
+stage, at a quarter of the cost. More frames on fewer candidates (64 frames on the top 5) adds +0.006.
+\end{itemize}
+The two uses also differ in what they are good at. A description written without the query has to choose what
+to mention, so it often omits the one detail that a query relies on (``the kid in orange solves the cube'', ``the
+barista has a tattoo on his right hand''). A judge that sees the query can look for that detail. Conversely, the
+judge cannot search the corpus: at 0.24--0.39\,s per video and query (Section~\ref{sec:eff}), judging all
+3{,}193 videos would take 13--21 minutes per query.
+
+\paragraph{RQ2: error analysis of the final system.}
+Table~\ref{tab:err} groups the 166 labelled queries. Three findings stand out.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{lc}
+\toprule
+Rank of the answer & Queries \\
+\midrule
+1 & 143 (86\%) \\
+2--3 & 14 (8\%) \\
+4--10 & 2 (1\%) \\
+11--40 & 2 (1\%) \\
+$>$40 (first-stage miss) & 5 (3\%) \\
+\bottomrule
+\end{tabular}
+\quad
+\begin{tabular}{lcccc}
+\toprule
+Query group & Queries & Speech only & First stage & Final \\
+\midrule
+Target video has speech & 102 & 0.469 & 0.777 & 0.941 \\
+\quad speech in English & 67 & 0.465 & 0.784 & 0.947 \\
+\quad speech in another language & 35 & 0.477 & 0.764 & 0.929 \\
+Target video has no speech & 64 & 0 & 0.653 & 0.835 \\
+\midrule
+Query $<$ 15 words & 42 & 0.273 & 0.726 & 0.888 \\
+Query 15--29 words & 100 & 0.256 & 0.725 & 0.910 \\
+Query $\geq$ 30 words & 24 & 0.447 & 0.751 & 0.879 \\
+\bottomrule
+\end{tabular}
+\caption{RQ2: where the final system fails (166 labelled queries, in-sample). Left: rank of the correct video.
+Right: \mrr{} by property of the target video and of the query, for the speech-only baseline, the first stage and
+the final system.}
+\label{tab:err}
+\end{table*}
+
+\begin{enumerate}
+\item \textbf{Most errors are near-misses between similar videos.} The answer is at rank 2--3 for 14 queries,
+and in 23 queries in total a wrong video is ranked first. That video's description has a cosine similarity of
+0.66 to the answer's description, against 0.36 for random pairs of videos. Typical cases are two hydraulic-press
+videos (``crushing something designed to explode''), two Captain Falcon tutorials, and two pottery-wheel fail
+compilations where the query adds ``every clip is the same person''. Telling them apart needs one specific
+detail. The 64-frame look fixes some of these cases but not all; in the badminton query (``the racket snaps in
+half on impact'') the answer stays at rank~2.
+\item \textbf{Videos without speech remain harder, but far less so.} For these 64 queries the speech-only
+baseline scores 0, and the final system 0.835, against 0.941 for videos with speech. Speech in another language
+costs little (0.929 vs.\ 0.947), since Whisper translates it to English.
+\item \textbf{First-stage recall causes the rest.} Five training queries (3\%) are lost before reranking,
+because their answer is not in the first-stage top 40 (two are not even in the top 50). Several hinge on a brief
+event or on sound: a Minecraft jumpscare, a dashcam crash, a song ``to the tune of Yankee Doodle''. A description
+written from 32 frames and a transcript can miss such details, and the 8B query expander did not recover these
+queries (Section~\ref{sec:baselines}). Query length has no clear effect.
+\end{enumerate}
+
+\subsection{Further Analysis and Discussion}
+\begin{itemize}
+\item \textbf{Statistical power.} With 166 queries, the 95\% interval of a paired difference is about $\pm$0.01
+to $\pm$0.02 \mrr{} for the late refinements. All changes after the $K=20$ reranker fall inside that range. We
+kept the ones that were positive on both train and dev and in OOF (deeper $K$, the 64-frame look), and report
+them as not significant.
+\item \textbf{Selection on the evaluation data.} Every setting in the final system was chosen on the same 166
+queries that we report. The OOF estimate (0.894) is 0.006 lower than the in-sample one (0.900). This small gap
+reflects how few settings were tuned, and the flatness of the curves in $\alpha$ and $K$.
+\item \textbf{Shared GPU.} Most failures during development were out-of-memory errors when another job held the
+GPU, or when vLLM's activation memory for long video prompts was underestimated. We lowered
+\texttt{gpu\_memory\_utilization} to 0.85, set \texttt{max\_num\_batched\_tokens} to the maximum prompt length,
+and started every GPU job only after the GPU had been free for two minutes.
+\end{itemize}
+
+\subsection{Conclusion and Limitations}
+With one open 8B vision-language model and no training, finding a remembered short video works well when the
+model is used twice: once per video to write a long description that makes the corpus searchable as text, and once
+per query to verify the top candidates on the video itself. The first use gives +0.44 \mrr{} over speech-only
+retrieval, and the second +0.17. The result is 0.900 in-sample and 0.894 out-of-fold. Most of the remaining
+errors are confusions between near-identical videos.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item All conclusions rest on 166 labelled queries, which were also used to choose the settings. The OOF and
+train$\to$dev estimates mitigate but do not remove this.
+\item The judge's cost grows linearly with $K$ and the number of frames. Query-time verification would not scale
+to much larger collections without a stronger first stage.
+\item We used only models of at most 8B parameters. A larger LLM might resolve indirect queries that our 8B
+expander missed, and a larger VLM might write more discriminative descriptions.
+\item We did not test video--text embedding models or image--text models over frames as additional first-stage
+sources.
+\end{itemize}
+
+%======================================================================
+\section{Team Contributions}
+%======================================================================
+\begin{itemize}
+\item \todo{Member 1}: \todo{e.g.\ Task 2 pipeline, ASR, VLM descriptions, reranking, report.}
+\item \todo{Member 2}: \todo{e.g.\ Task 1 \ldots}
+\item \todo{Member 3}: \todo{e.g.\ \ldots}
+\end{itemize}
+
+\begin{thebibliography}{99}\small
+\bibitem{arguello2021tot} J.~Arguello, A.~Ferguson, E.~Fine, B.~Mitra, H.~Zamani, and F.~Diaz. Tip of the tongue known-item retrieval: A case study in movie identification. In \emph{CHIIR}, 2021.
+\bibitem{efron1993bootstrap} B.~Efron and R.~J. Tibshirani. \emph{An Introduction to the Bootstrap}. Chapman \& Hall, 1993.
+\bibitem{fasterwhisper} SYSTRAN. faster-whisper: Faster Whisper transcription with CTranslate2. \url{https://github.com/SYSTRAN/faster-whisper}, software.
+\bibitem{gao2023hyde} L.~Gao, X.~Ma, J.~Lin, and J.~Callan. Precise zero-shot dense retrieval without relevance labels. In \emph{ACL}, 2023.
+\bibitem{kwon2023vllm} W.~Kwon et al. Efficient memory management for large language model serving with PagedAttention. In \emph{SOSP}, 2023.
+\bibitem{nogueira2020monot5} R.~Nogueira, Z.~Jiang, R.~Pradeep, and J.~Lin. Document ranking with a pretrained sequence-to-sequence model. In \emph{Findings of EMNLP}, 2020.
+\bibitem{qwen3} A.~Yang et al. Qwen3 technical report. \emph{arXiv:2505.09388}, 2025.
+\bibitem{qwen3embedding} Y.~Zhang et al. Qwen3 Embedding: Advancing text embedding and reranking through foundation models. \emph{arXiv:2506.05176}, 2025.
+\bibitem{qwen3vl} S.~Bai et al. Qwen3-VL technical report. \emph{arXiv:2511.21631}, 2025. \todo{verify authors and arXiv id}
+\bibitem{radford2023whisper} A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever. Robust speech recognition via large-scale weak supervision. In \emph{ICML}, 2023.
+\bibitem{robertson2009bm25} S.~Robertson and H.~Zaragoza. The probabilistic relevance framework: BM25 and beyond. \emph{Foundations and Trends in IR}, 3(4), 2009.
+\end{thebibliography}
+
+\end{document}

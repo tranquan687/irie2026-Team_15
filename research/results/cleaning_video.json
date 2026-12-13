@@ -1,0 +1,91 @@
+{
+ "task": "video",
+ "metric": "MRR@10",
+ "n_queries": 166,
+ "text": {
+  "n": 166,
+  "words_original_mean": 20.55421686746988,
+  "words_original_median": 20.0,
+  "words_clean_mean": 20.048192771084338,
+  "words_clean_median": 19.5,
+  "words_clean_max": 46,
+  "length_ratio_mean": 0.979172830935765,
+  "unchanged": 133,
+  "novel_content_word_rate_mean": 0.002415708585977899,
+  "queries_with_novel_words": 4,
+  "original_content_words_kept_mean": 0.9797410243474552
+ },
+ "per_source": {
+  "full": {
+   "original": 0.6952882960413082,
+   "clean": 0.6904618473895582,
+   "delta": -0.004826448651749857,
+   "ci95": [
+    -0.02038869764773379,
+    0.006626506024096386
+   ]
+  },
+  "caption": {
+   "original": 0.6740294511378848,
+   "clean": 0.670632530120482,
+   "delta": -0.003396921017402945,
+   "ci95": [
+    -0.018842034805890227,
+    0.0082011378848728
+   ]
+  },
+  "bm25": {
+   "original": 0.5434284758079939,
+   "clean": 0.5401152227959457,
+   "delta": -0.003313253012048193,
+   "ci95": [
+    -0.015361445783132529,
+    0.007028112449799196
+   ]
+  },
+  "fused": {
+   "original": 0.7294081086249761,
+   "clean": 0.7251410403518836,
+   "delta": -0.0042670682730923705,
+   "ci95": [
+    -0.019427710843373493,
+    0.009588353413654618
+   ]
+  }
+ },
+ "fused": {
+  "original": 0.7294081086249761,
+  "clean": 0.7251410403518836,
+  "delta": -0.0042670682730923705,
+  "ci95": [
+   -0.019427710843373493,
+   0.009588353413654618
+  ],
+  "original_ci95": [
+   0.6696335341365462,
+   0.7877094688276917
+  ],
+  "clean_ci95": [
+   0.6648723465289731,
+   0.7830814328743545
+  ],
+  "wins": 2,
+  "ties": 160,
+  "losses": 4,
+  "top10_overlap_mean": 0.9807228915662651,
+  "top10_overlap_ci95": [
+   0.9710843373493975,
+   0.989156626506024
+  ],
+  "R@1_original": 0.6506024096385542,
+  "R@1_clean": 0.6445783132530121,
+  "R@10_original": 0.9036144578313253,
+  "R@10_clean": 0.8975903614457831,
+  "R@40_original": 0.9698795180722891,
+  "R@40_clean": 0.9698795180722891,
+  "baseline_choice": "clean",
+  "baseline_mode": "clean",
+  "auto_rule_choice": "original",
+  "auto_rule": "clean iff mean paired delta > 0 and its 95% CI excludes 0; otherwise original"
+ }
+}

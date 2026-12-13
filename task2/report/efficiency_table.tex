@@ -1,0 +1,77 @@
+% Numbers from src/benchmark_efficiency.py (results/efficiency.json): one RTX 4090 (24 GB), i9-9900KF,
+% model loading and one warm-up call excluded. Corpus-side costs measured on a random sample of videos
+% (60 for ASR, 64 for descriptions, 200 for embeddings) and extrapolated to the 3,193-video corpus.
+All timings were measured on one RTX~4090 (24\,GB) with an Intel i9-9900KF CPU, using
+\texttt{src/benchmark\_efficiency.py}, and exclude model loading and a warm-up call (Table~\ref{tab:eff}). Costs
+split into a one-off \emph{indexing} cost for the corpus and a per-query \emph{online} cost. Peak GPU memory is
+the increase in used memory reported by \texttt{nvidia-smi} during the stage. vLLM pre-allocates most of the GPU
+for its KV cache (85--90\%), so its peaks reflect that setting rather than what the model strictly needs.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrr}
+\toprule
+Stage & Time & Peak GPU \\
+\midrule
+\multicolumn{3}{l}{\emph{Indexing, once for 3{,}193 videos (37\,h); sampled, extrapolated}} \\
+Whisper large-v3 ASR + translation & 47.8 min & 5.8 GB \\
+Qwen3-VL-8B descriptions (32 frames) & 51.7 min & 22.7 GB$^\ast$ \\
+Qwen3-Emb.-4B, 2 documents per video & 3.4 min & 9.8 GB \\
+BM25 index & 0.5 s & CPU \\
+\midrule
+\multicolumn{3}{l}{\emph{Online, per query (176 test queries)}} \\
+Qwen3-Emb.-4B query encoding (batched) & 3 ms & 9.8 GB \\
+BM25 scoring & 7 ms & CPU \\
+z-score fusion, top-$K$ & 44 ms & CPU \\
+VLM judge, 32 frames, $K=40$ (0.39\,s/pair) & 15.7 s & 22.8 GB$^\ast$ \\
+VLM judge, 64 frames, top-5 (0.72\,s/pair) & 3.6 s & 22.9 GB$^\ast$ \\
+\midrule
+Total online, first stage only & $\approx$0.05 s & \\
+Total online, final system & $\approx$19.3 s & \\
+\bottomrule
+\end{tabular}
+\caption{Cost of the pipeline on one RTX~4090. $^\ast$vLLM pre-allocation (\texttt{gpu\_memory\_utilization}
+0.90 for descriptions, 0.85 for judging). The judge timings come from 8 (32 frames) and 16 (64 frames) test
+queries processed in one batch.}
+\label{tab:eff}
+\end{table}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Variant & VLM calls & s / query & \mrr{} (OOF) \\
+\midrule
+First stage only & 0 & 0.05 & 0.729 (0.716) \\
+Judge, $K=10$ & 10 & 3.9 & 0.865 \\
+Judge, $K=20$ & 20 & 7.9 & 0.881 \\
+Judge, $K=40$ & 40 & 15.7 & 0.894 \\
++ 64 frames on top-5 (final) & 45 & 19.3 & 0.900 (0.894) \\
+\bottomrule
+\end{tabular}
+\caption{Accuracy--cost trade-off (\mrr{} in-sample over the 166 labelled queries, $\alpha=0.5$; OOF where it
+was computed). Cost per query from Table~\ref{tab:eff}.}
+\label{tab:tradeoff}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Indexing takes about 1.7 hours}, almost all of it in the two GPU models: Whisper (0.90\,s per video,
+including translation for non-English speech) and the VLM descriptions (0.97\,s per video, 3{,}704 prompt tokens and
+412 generated tokens on average). These sampled estimates agree with our full runs, which took about 51 minutes
+each, also excluding model loading. The index is small: two 2{,}560-dimensional fp16 embeddings per video (16\,MB
+per document field) and a BM25 index, so first-stage retrieval is a matrix product over 3{,}193 rows and needs no
+approximate nearest-neighbour index.
+\item \textbf{Online cost is dominated by the judge.} The first stage takes about 50\,ms per query. Each judged
+candidate costs one VLM prefill of about 4k tokens (8k with 64 frames) and a single output token. The final system
+therefore needs about 19\,s per query, and the 176 test queries take about an hour. In our full runs, which
+sort all pairs by video so that the prefix cache is reused across queries, judging cost 0.24\,s per pair on
+average (13{,}680 pairs in 54 minutes), against 0.39\,s in the benchmark.
+\item \textbf{A much cheaper variant exists} (Table~\ref{tab:tradeoff}). Judging only the top 10 keeps 82\% of
+the reranking gain at a fifth of the online cost (3.9\,s per query). The first stage alone answers in 50\,ms
+but loses 0.17 \mrr{}. We submitted the most accurate variant because the competition has no latency budget.
+\item \textbf{Nothing is trained.} The only label-dependent choices are three fusion weights, $K$ and $\alpha$,
+selected by grid search in seconds. The query expansion we tried and dropped cost 0.15\,s per query (Qwen3-8B,
+342 queries in 51\,s).
+\end{itemize}

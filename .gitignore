@@ -1,0 +1,45 @@
+# Whitelist: only code, reports and results are tracked. Competition data (audio, videos,
+# queries archives), model caches and extracted features are never committed.
+/*
+!/.gitignore
+!/README.md
+!/task1/
+!/task2/
+!/research/
+
+# ---- Task 1
+/task1/*
+!/task1/README.md
+!/task1/overview.txt
+!/task1/src/
+!/task1/results/
+!/task1/runs/
+!/task1/report/
+/task1/report/*
+!/task1/report/report.tex
+!/task1/report/report.pdf
+!/task1/report/efficiency_table.tex
+
+# ---- Task 2
+/task2/*
+!/task2/README.md
+!/task2/overview.txt
+!/task2/env.sh
+!/task2/*.sh
+!/task2/src/
+!/task2/results/
+!/task2/submissions/
+!/task2/report/
+/task2/report/*
+!/task2/report/report.tex
+!/task2/report/report.pdf
+!/task2/report/efficiency_table.tex
+
+# ---- Research exploration
+/research/cache/
+/research/*.log
+
+# ---- everywhere
+__pycache__/
+*.pyc
+.venv*/

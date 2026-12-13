@@ -1,0 +1,28 @@
+Overview
+Goal: Given a short text request describing a sound, rank the 10 clips from a fixed audio corpus that best match it.
+
+People often describe the sound they need in their own words: "a crowd cheering in a small gym", "a cat purring very close to the microphone". Your task is to find the clips that answer each request.
+
+You get 200 real requests to solve, a set of training requests with relevance judgments, and a closed corpus of 2,239 audio clips. For each test request, submit your top 10 clips, ranked from best to worst. Human annotators listened to the candidate clips and judged whether each one answers the request.
+
+This is a course competition for IRIE. Teams have three members, and only open-source models that you run yourself are allowed (no model APIs). See the Rules tab for details.
+
+See the Data tab for the file formats and how to download the audio.
+
+Evaluation
+Submissions are evaluated with mean nDCG@10.
+
+For each test query, your ranked list of up to 10 sound_ids is scored using graded relevance: 2 for relevant, 1 for partly relevant, and 0 for anything else, including clips that were never judged.
+
+DCG@10 = Σ_{i=1..10} rel_i / log2(i + 1)
+
+nDCG@10 = DCG@10 / IDCG@10, where IDCG@10 is the DCG of the ideal ranking.
+
+The final score is the mean over all test queries. A repeated sound_id counts only once, and a missing query scores 0.
+
+Submission File
+For each query_id in test/queries.jsonl, list up to 10 sound_ids separated by spaces, best first:
+
+query_id,sound_ids
+test_001,s0001 s0002 s0003 s0004 s0005 s0006 s0007 s0008 s0009 s0010
+test_002,s0001 s0002 s0003 s0004 s0005 s0006 s0007 s0008 s0009 s0010

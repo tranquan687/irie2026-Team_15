@@ -1,0 +1,494 @@
+% IRIE 2026 final report -- Task 1 (audio retrieval) and Research Exploration.
+% Written as a stand-alone article; to use the course Overleaf template, copy the
+% sections below (and the bibliography) into it.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=1.9cm,columnsep=0.75cm]{geometry}
+\usepackage{times}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\ndcg}{nDCG@10}
+
+\title{IRIE 2026 Final Report, Task 1 (Audio Retrieval):\\ Text-to-Audio Retrieval for Real-World Sound Requests}
+\author{\todo{Team name} \\ \todo{Member 1 (student ID)}, \todo{Member 2 (student ID)}, \todo{Member 3 (student ID)}}
+\date{}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+We describe our system for Task~1 of IRIE 2026 (RWS-Bench): given a free-text forum request for a sound,
+rank the 10 best of 2{,}239 Freesound clips. Every component is an open-weight model run locally on a
+single RTX~4090. A CLAP model applied to the raw request scores 0.192 \ndcg{} on the 279 training queries.
+Our final system reaches 0.346 out-of-fold. It rewrites each request into short audio captions with Qwen3-8B,
+fuses five CLAP models with two caption-based text retrievers, and adds a small supervised query-side adapter
+on top of each frozen CLAP model. In the research exploration we ask where 279 labelled queries are best spent.
+A linear adapter on the query embedding is the only learned component that gives a statistically reliable gain
+(+0.018, 95\% CI [+0.004, +0.032]). Rerankers of four kinds (an audio-LLM judge, a text cross-encoder, LambdaMART
+and a LoRA-fine-tuned cross-encoder) stay within $\pm$0.007 of the first stage. An error analysis shows why:
+76\% of our top-10 slots hold clips that no annotator ever judged, while the order of the judged clips is already
+close to ideal (0.834 \ndcg{} on judged clips only).
+\end{abstract}
+
+%======================================================================
+\section{Task 1: Audio Retrieval}
+%======================================================================
+
+\paragraph{Task and data.}
+The corpus has 2{,}239 clips (40.3\,h in total). Durations range from 0.08\,s to 1.9\,h, with a median of
+14.9\,s, and the clips have no text attached. A query is a real forum post with a title and a body: 70 words on
+average, often chatty, sometimes with a link or a reference to a film, game or song that cannot be heard.
+The 279 training queries have 8.3 judged clips each on average: 851 rated relevant (2), 564 partly relevant (1)
+and 890 heard and rejected (0). Systems are scored by mean \ndcg{} with graded gains, and every unjudged clip
+counts as 0. We report \ndcg{} on the training queries. A number is \emph{out-of-fold} (OOF) whenever anything
+was tuned or trained: every query is scored by a model or setting chosen on the other four folds of a 5-fold
+split by query. Confidence intervals come from a paired bootstrap over queries (3{,}000 resamples).
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A systematic comparison of nine zero-shot baselines: five CLAP models, BM25 and dense retrieval over
+generated clip descriptions, and AudioSet label matching, each with raw and LLM-rewritten queries
+(Section~\ref{sec:baselines}).
+\item An LLM \emph{query rewriter} that maps forum requests into the caption language that CLAP models are trained
+on. This is the largest single gain (+0.08).
+\item A \emph{residual query-side adapter} trained end-to-end through the frozen audio index, with rewrite views as
+label-free data augmentation. It is the only learned component that significantly improves retrieval, and it
+costs 0.2\,s to train.
+\item A measured efficiency analysis, including a variant that keeps 99\% of the accuracy at a twelfth of the
+online cost (Section~\ref{sec:eff}).
+\item A negative-results study of four rerankers, and an error analysis that explains why they fail on this
+pool-judged benchmark (Section~\ref{sec:research}).
+\end{enumerate}
+
+\subsection{Baselines Explored and Compared}
+\label{sec:baselines}
+Every baseline scores all 2{,}239 clips for each query and needs no training.
+\begin{itemize}
+\item \textbf{Random} ranking scores 0.001.
+\item \textbf{Zero-shot CLAP}~\cite{wu2023clap,elizalde2023msclap}. Each clip is cut into 10\,s windows (7\,s for
+MS-CLAP), with at most 60 windows per clip, and embedded with the audio encoder. A clip's score is the average of
+the maximum and the mean of its window similarities to the text embedding of the query. With the LAION
+\texttt{larger\_clap\_general} checkpoint, the title alone scores 0.127, the body alone 0.176, and title and body
+concatenated 0.192. Max, mean and max+mean pooling differ by less than 0.01.
+\item \textbf{Text retrieval over generated clip descriptions.} Each clip is described by Qwen2-Audio captions and
+AST AudioSet tags (Section~\ref{sec:method}, step 3). These documents are searched with BM25 and with
+Qwen3-Embedding-4B.
+\item \textbf{AudioSet label matching.} The query is mapped to its most similar AudioSet label names, which are
+then matched against each clip's AST tag probabilities.
+\end{itemize}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+Baseline (zero-shot) & raw & rewritten & both \\
+\midrule
+Random & \multicolumn{3}{c}{0.001} \\
+\midrule
+MS-CLAP 2023 & \textbf{0.213} & \textbf{0.275} & \textbf{0.288} \\
+\texttt{larger\_clap\_general} & 0.192 & 0.261 & 0.275 \\
+\texttt{clap-htsat-unfused} & 0.208 & 0.248 & 0.263 \\
+\texttt{clap-htsat-fused} & 0.188 & 0.244 & 0.268 \\
+\texttt{l.\_clap\_music\_speech} & 0.211 & 0.232 & 0.247 \\
+\midrule
+BM25 (captions + tags) & 0.131 & 0.168 & 0.179 \\
+Dense, Qwen3-Emb.-4B & 0.176 & 0.181 & 0.188 \\
+AudioSet label matching & 0.103 & 0.105 & 0.106 \\
+\bottomrule
+\end{tabular}
+\caption{Baselines on the 279 training queries (\ndcg{}). ``raw'': title + body. ``rewritten'': mean of the
+three views of the Qwen3-8B rewrite. ``both'': $0.3\,$raw $+\,0.7\,$rewritten, with z-scores and a fixed weight.}
+\label{tab:baselines}
+\end{table}
+
+Table~\ref{tab:baselines} compares the baselines and points to three findings.
+\begin{itemize}
+\item \textbf{The query, not the audio model, is the bottleneck.} Rewriting the request improves every CLAP model
+by 0.02--0.07, more than the gap between the best and the worst model. CLAP models are trained on short
+AudioCaps/Clotho-style captions~\cite{kim2019audiocaps,drossos2020clotho}, whereas the requests are long and
+conversational, and they often describe a use case (``for my horror game'') rather than a sound. Keeping the raw
+request as well still helps, because the rewriter sometimes drops details.
+\item \textbf{Audio--text embeddings beat text over generated descriptions} (0.25--0.29 vs.\ 0.18--0.19), but the
+two families fail on different queries. Section~\ref{sec:method} shows they are complementary.
+\item \textbf{Label matching is too coarse.} The 527 AudioSet classes cannot express requests such as ``a squeaky
+hinge on an old wooden door''. We dropped it, since it lowered every ensemble it was added to.
+\end{itemize}
+
+\subsection{Final Method}
+\label{sec:method}
+Figure~\ref{fig:pipeline} shows the pipeline. Everything on the corpus side is computed once and cached.
+Each test query then costs LLM generation, a few text-encoder passes and matrix products (Section~\ref{sec:eff}).
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1cm, y=1cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=7.5mm, inner sep=2.5pt},
+  data/.style={box, fill=gray!12}, learn/.style={box, fill=orange!25}, arr/.style={-{Stealth[length=1.6mm]}},
+  lab/.style={font=\tiny, text=black!60, fill=white, inner sep=1pt}]
+\node[data]  (q)    at (0,0)      {Request\\(title + body)};
+\node[box]   (rw)   at (2.35,0)   {Qwen3-8B rewrite:\\3--5 captions + tags};
+\node[box]   (qv)   at (5.0,0)    {4 query views: raw,\\joined, tags, cap.-mean};
+\node[box]   (clap) at (8.3,0.95) {5 CLAP text encoders,\\max+mean over windows};
+\node[learn] (ad)   at (11.45,0.95) {residual linear\\adapter (per CLAP)};
+\node[box]   (txt)  at (8.3,-0.95) {BM25 + Qwen3-Emb.-4B,\\max over segments};
+\node[data]  (win)  at (8.3,2.3)  {CLAP audio window embeddings};
+\node[data]  (cap)  at (8.3,-2.3) {Clip captions (Qwen2-Audio) + AST tags};
+\node[box]   (fuse) at (14.25,0)  {z-score per source,\\$0.3\,$raw $+\,0.7\,$combo,\\mean of 12 sources};
+\node[data]  (out)  at (16.5,0)   {Top-10};
+\draw[arr] (q) -- (rw); \draw[arr] (rw) -- (qv);
+\draw[arr] (qv.east) -- ++(0.3,0) |- (clap.west); \draw[arr] (qv.east) -- ++(0.3,0) |- (txt.west);
+\draw[arr] (win) -- (clap); \draw[arr] (cap) -- (txt); \draw[arr] (clap) -- (ad);
+\draw[arr] (ad.east) -| node[lab, pos=0.25, above] {5 adapted} ([xshift=-3mm]fuse.north);
+\draw[arr] ([xshift=6mm]clap.north) |- ++(0,0.32) -| node[lab, pos=0.25, above] {5 zero-shot} ([xshift=3mm]fuse.north);
+\draw[arr] (txt.east) -| node[lab, pos=0.25, below] {2 text sources} (fuse.south);
+\draw[arr] (fuse) -- (out);
+\end{tikzpicture}
+\caption{Final Task~1 pipeline. Grey: input and cached corpus-side data (computed once). Orange: the only component
+trained on the qrels. A source's ``combo'' score averages its three rewritten views.}
+\label{fig:pipeline}
+\end{figure*}
+
+\paragraph{1. Query rewriting.}
+Qwen3-8B~\cite{qwen3} (bf16, thinking disabled, one hand-written in-context example) turns each request into
+JSON with 3--5 short captions in AudioCaps style, describing what the sound \emph{sounds like}, and 3--10 sound-event
+tags. Requests that ask for several sounds get one caption per sound. All 479 queries were parsed without
+failure. From one rewrite we build three views besides the raw request: \emph{joined} (all captions and tags as
+one string), \emph{tags}, and \emph{caption-mean} (the mean of the caption embeddings).
+
+\paragraph{2. Audio-side retrieval with five CLAP models.}
+We use MS-CLAP~2023~\cite{elizalde2023msclap} (7\,s windows at 44.1\,kHz) and four LAION CLAP
+checkpoints~\cite{wu2023clap}: \texttt{larger\_clap\_general}, \texttt{clap-htsat-unfused},
+\texttt{clap-htsat-fused} and \texttt{larger\_clap\_music\_and\_speech} (10\,s windows at 48\,kHz). Every model
+scores every clip with max+mean window pooling, once per query view. For each source, scores are z-normalised
+over the corpus per query. The source's \emph{raw} score is the raw-request view, and its \emph{combo} score is
+the mean of the three rewritten views.
+
+\paragraph{3. Text-side retrieval over generated clip descriptions.}
+Qwen2-Audio-7B-Instruct~\cite{chu2024qwen2audio} writes a one- to two-sentence caption for each clip, or for up
+to three evenly spaced 30\,s segments of a longer clip (3{,}417 segments in total). The AudioSet tagger
+AST~\cite{gong2021ast} adds the top-10 labels with probability $\geq 0.1$. We match the queries against these
+documents with BM25~\cite{robertson2009bm25} and with Qwen3-Embedding-4B~\cite{qwen3embedding} (maximum over
+segments). These two sources catch specific nouns, such as ``pinball'' or ``hinge'', that CLAP misses.
+
+\paragraph{4. Supervised query-side adapter.}
+On top of each frozen CLAP model we learn a residual linear map of the query embedding,
+\[ q' = \frac{q + qW}{\lVert q + qW \rVert}, \qquad W \in \mathbb{R}^{D\times D},\; W_0 = 0, \]
+so that training starts exactly at the zero-shot model. The clip scores are computed through the same max+mean
+pooling over the frozen window embeddings. We train $W$ and a temperature with a listwise softmax cross-entropy
+over all 2{,}239 clips, whose target is proportional to the graded relevance~\cite{cao2007listnet}, plus an
+L2 penalty on $W$ (Adam, lr $10^{-3}$, 100 steps, batch 64, $\lambda=0.1$). Training data is scarce: there are
+only about 5 relevant clips per query. Two choices therefore matter.
+\begin{itemize}
+\item \textbf{Rewrite views as augmentation.} We sample three more rewrites per query (three sampled generations,
+a few-shot prompt, and thinking mode). This gives 13 training views per query, and at test time the adapted
+scores are averaged over the four rewrites.
+\item \textbf{Bagging.} We average adapters trained from five random seeds.
+\end{itemize}
+Train queries get OOF scores from adapters trained on the other folds. Test queries use adapters trained on all
+279 queries. Each adapted model becomes an additional source.
+
+\paragraph{5. Fusion.}
+The final score is the mean over 12 sources: the 5 zero-shot CLAPs, BM25, dense, and the 5 adapted CLAPs. The
+score of each source is $w\cdot\text{raw} + (1-w)\cdot\text{combo}$ with $w=0.3$, chosen by cross-validation.
+Equal source weights did as well as weights tuned by nested CV (0.328 vs.\ 0.326 for the 7-source system), so we
+kept them.
+
+\subsection{Results}
+Table~\ref{tab:progress} traces the development. Query rewriting is the largest single step (+0.08). Model
+diversity in the ensemble adds +0.04, and the caption branch adds +0.02. The adapter is the only learned
+component that significantly improves the first stage.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+System (279 train queries) & \ndcg{} & R@30 \\
+\midrule
+Random & 0.001 & -- \\
+Baseline: one CLAP, raw request & 0.192 & -- \\
++ Qwen3-8B query rewriting & 0.272 & -- \\
++ 5 CLAP models (equal weights) & 0.301 & -- \\
++ BM25, dense on clip captions (7 src.) & 0.328 & 0.577 \\
++ query adapter on 5 CLAPs (12 src.) & 0.343 & 0.619 \\
++ view augmentation, bagging (\textbf{final}) & \textbf{0.346} & 0.622 \\
+\bottomrule
+\end{tabular}
+\caption{Development of the system. From the rewriting row on, scores are OOF (5-fold by query). The gain of the
+final system over the 7-source system is +0.018 (95\% CI [+0.004, +0.032]).}
+\label{tab:progress}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+CLAP model (combo alone) & zero-shot & adapter & + aug., bag \\
+\midrule
+MS-CLAP 2023 & 0.275 & 0.289 & \textbf{0.303} \\
+\texttt{larger\_clap\_general} & 0.261 & 0.270 & \textbf{0.275} \\
+\texttt{clap-htsat-unfused} & 0.248 & 0.271 & \textbf{0.284} \\
+\texttt{clap-htsat-fused} & 0.244 & 0.250 & \textbf{0.271} \\
+\texttt{l.\_clap\_music\_speech} & 0.232 & 0.253 & \textbf{0.273} \\
+\bottomrule
+\end{tabular}
+\caption{The adapter improves every CLAP model (OOF \ndcg{}). Its hyper-parameters were tuned on one model only,
+yet all five improve.}
+\label{tab:adapter}
+\end{table}
+
+Table~\ref{tab:adapter} breaks the adapter gain down by model. MS-CLAP is the strongest single model, and in the
+5-model ensemble it was also the one whose removal hurt most. Among single text sources, dense retrieval scores
+0.188 and BM25 0.179. Each is weak alone, but adding the pair lifts the CLAP ensemble from 0.301 to 0.328.
+Three components were tried and dropped:
+\begin{itemize}
+\item mapping queries onto AudioSet label names (0.106 alone; it lowered the 7-source ensemble to 0.291);
+\item an adapter on the dense text source (better alone, 0.18$\to$0.21, but 0.344 in the ensemble);
+\item captions from Audio Flamingo~3~\cite{goel2025af3} (text sources improve, e.g.\ BM25 0.153$\to$0.202, but the
+ensemble gives 0.345). Its captions are repetitive: only 42\% have distinct first 12 words, against 79\% for
+Qwen2-Audio.
+\end{itemize}
+Our submission is the final system of Table~\ref{tab:progress}.
+
+\subsection{Efficiency Analysis}
+\label{sec:eff}
+\input{efficiency_table.tex}
+
+%======================================================================
+\section{Research Exploration: Where Should 279 Labels Go?}
+\label{sec:research}
+%======================================================================
+
+\subsection{Introduction and Motivation}
+After query rewriting and ensembling, our system was entirely zero-shot. The 279 labelled training queries had
+been used only to choose a handful of fusion weights. The obvious use for the labels in a retrieve-and-rerank
+system is a \emph{reranker} over the top candidates. Labelled data is small, though: about 5 relevant and 3
+rejected clips per query. The evaluation is also pool-based: unjudged clips score 0, as in TREC-style
+collections~\cite{buckley2004incomplete}. Both properties can change which use of the labels pays off.
+
+\subsection{Research Questions}
+\begin{description}
+\item[RQ1] Given a few hundred labelled queries, is supervision more effective at the \emph{query encoding} stage
+(adapting how the request is embedded for retrieval) or at the \emph{reranking} stage (re-scoring the top-$K$
+candidates)?
+\item[RQ2] What limits further gains? Is it query understanding, the audio representation, candidate recall, or
+the evaluation pool itself?
+\end{description}
+
+\subsection{Methodology}
+All variants start from the same 7-source zero-shot first stage (0.3275 \ndcg{}, Recall@30 0.577), or from the
+final adapted first stage where noted. All of them use the same 5-fold split by query. Rerankers re-score the
+top-$K$ candidates and are fused within the top $K$ as $(1-\lambda)\,z(\text{first}) + \lambda\,z(\text{reranker})$,
+with $\lambda$ chosen by nested CV. We compare:
+
+\begin{enumerate}
+\item \textbf{Query-side adapter} (Section~\ref{sec:method}, step 4): $D^2$ parameters per CLAP model, trained end-to-end
+through the frozen corpus.
+\item \textbf{Audio-LLM judge.} Qwen2-Audio-7B, and in a 60-query pilot Audio Flamingo~3, listens to up to 30\,s
+of each candidate. For a long clip, this is the segment around the CLAP window that best matches the query. The
+score is $\text{logit}(\text{Yes})-\text{logit}(\text{No})$ for the question ``Does this clip contain the requested
+sound?''.
+\item \textbf{Text cross-encoder.} Qwen3-Reranker-4B~\cite{qwen3embedding} reads the request (title, body,
+rewrites) together with the clip's captions and tags, zero-shot.
+\item \textbf{Learning to rank.} LightGBM LambdaMART~\cite{burges2010lambdamart,ke2017lightgbm} over 40+ features:
+every view of every source, first-stage rank, reranker score, audio PRF score, duration, and clip priors
+computed inside each fold.
+\item \textbf{Fine-tuned cross-encoder.} Qwen3-Reranker-0.6B with LoRA~\cite{hu2022lora} ($r=16$, all projections)
+and a listwise loss over groups of 16 candidates. Each group holds up to 8 relevant clips plus negatives drawn
+from rejected and unjudged top-30 clips. It is trained per fold (2 epochs), with a zero-shot control.
+\item \textbf{Recall expansion without labels} (for RQ2): Rocchio-style pseudo-relevance
+feedback~\cite{rocchio1971} in CLAP audio space (centroid of the top 10 clips), and kNN smoothing of scores over
+the clips' 10 nearest audio neighbours.
+\end{enumerate}
+
+\subsection{Experiments and Results}
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{llccc}
+\toprule
+Use of labels & Method & First stage & + method (OOF) & $\Delta$ [95\% CI] \\
+\midrule
+Query encoding & linear adapter (12 sources) & 0.3275 & 0.3429 & +0.013 [+0.001, +0.025] \\
+               & + view augmentation, bagging & 0.3275 & \textbf{0.3463} & \textbf{+0.018 [+0.004, +0.032]} \\
+\midrule
+Reranking & Qwen2-Audio judge (136 q) & 0.306 & 0.306 ($\lambda=0$) & 0 \\
+          & Audio Flamingo 3 judge (60 q) & 0.291 & 0.286 & $-0.005$ \\
+          & Qwen3-Reranker-4B, zero-shot & 0.3275 & 0.3305 & +0.003 [$-$0.004, +0.010] \\
+          & LambdaMART & 0.3275 & 0.3345 & +0.007 [$-$0.011, +0.024] \\
+          & Qwen3-Reranker-0.6B zero-shot$^\dagger$ & 0.3480 & 0.3441 & $-0.004$ \\
+          & Qwen3-Reranker-0.6B LoRA$^\dagger$ & 0.3480 & 0.3500 & +0.004 [$-$0.001, +0.010] \\
+\midrule
+No labels & audio PRF + kNN smoothing & 0.3275 & 0.3305 & +0.003 \\
+\bottomrule
+\end{tabular}
+\caption{RQ1: supervision at query encoding versus at reranking. $\dagger$: reranks the final adapted first stage
+(in-sample 0.3480). The judges were stopped after a pilot because they lowered the score.}
+\label{tab:rq1}
+\end{table*}
+
+\paragraph{RQ1.} Table~\ref{tab:rq1} gives a clear answer: in our setting, labels help at the query-encoding stage
+and not at the reranking stage. The adapter is the only intervention whose confidence interval excludes zero,
+and it improves all five CLAP models individually (Table~\ref{tab:adapter}). Every reranker, by contrast, is much
+weaker than the first stage when used alone:
+\begin{itemize}
+\item Qwen2-Audio judge: 0.18;
+\item AF3 judge: 0.15;
+\item Qwen3-Reranker-4B: 0.23;
+\item fine-tuned 0.6B cross-encoder: 0.24.
+\end{itemize}
+Fused with the first stage, none of them moves the score by more than 0.007. The audio-LLM judges answer
+``Yes'' for 96\% of the pairs, whether or not the clip is relevant, so only their confidence carries any signal,
+and that signal is weak. LoRA fine-tuning lowered the training loss but did not lift the reranker alone above its
+zero-shot control (0.240 vs.\ 0.244).
+
+The adapter succeeds and the rerankers fail for two reasons, in our reading.
+\begin{itemize}
+\item \textbf{The adapter keeps the audio evidence.} It re-weights directions of a joint audio--text space and
+scores clips by their actual audio embeddings. Text rerankers see the audio only through captions, which are
+often too generic to separate candidates: three different bells all become ``a bell is ringing''.
+\item \textbf{The adapter has few parameters and is regularised towards the identity.} It starts from the
+zero-shot model, so with about 5 positives per query it can only make conservative changes. A cross-encoder or
+LambdaMART has to learn the scoring function nearly from scratch.
+\end{itemize}
+
+Two further results support this reading:
+\begin{itemize}
+\item Without augmentation, the adapter overfits quickly as it gets less constrained. Rewrite views are a cheap,
+label-free way to multiply the training views.
+\item Adding the reranker to the adapted first stage gains nothing (0.3440 vs.\ 0.3429): the adapter already
+captures what the reranker contributed.
+\end{itemize}
+
+\paragraph{RQ2: error analysis of the final system.}
+We grouped the training queries by the rank of their first relevant clip (Table~\ref{tab:err}). Three findings
+stand out.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+Rank of the first relevant clip & Queries & Mean \ndcg{} \\
+\midrule
+1--10 & 197 (71\%) & 0.493 \\
+11--30 & 45 (16\%) & 0 \\
+31--100 & 21 (8\%) & 0 \\
+$>$100 & 16 (6\%) & 0 \\
+\bottomrule
+\end{tabular}
+\quad
+\begin{tabular}{lcc}
+\toprule
+Query group & Queries & \ndcg{} (rest) \\
+\midrule
+Refers to film / game / song & 95 & 0.215 (0.417) \\
+Contains a link & 58 & 0.225 (0.380) \\
+Request $<$30 words & 61 & 0.428 \\
+Request $>$80 words & 71 & 0.284 \\
+Relevant clip $<$5\,s (in top 10) & 276 pairs & 28\% \\
+\bottomrule
+\end{tabular}
+\caption{RQ2: where the final system fails. Left: failure type. Right: \ndcg{} by query property, and the share of
+short relevant clips that reach the top 10 (28\%, against about 40\% for clips longer than 15\,s).}
+\label{tab:err}
+\end{table*}
+
+\begin{enumerate}
+\item \textbf{Candidate recall is not the main bottleneck.} 29\% of queries score 0, but in most of them a
+relevant clip is close: rank 11--30 for 45 queries and 31--100 for 21. Only 6\% are lost beyond rank 100. Recall
+expansion with PRF and kNN raised Recall@30 from 0.577 to 0.599, but \ndcg{} by only +0.003.
+\item \textbf{The evaluation pool caps the measurable gains.} 76\% of the clips in our top 10 were never judged
+for that query and count as 0. Restricted to the judged clips, our ranking scores \textbf{0.834} \ndcg{}: the
+relative order of judged clips is nearly right. Many unjudged clips are plausible answers. For example, a
+request for ``the alarm from Jurassic Park: The Ride'' retrieves three unjudged fire-alarm clips. A reranker can
+mostly reshuffle unjudged clips among themselves, which explains the flat results of RQ1, in line with known
+biases of incomplete judgments~\cite{buckley2004incomplete}. We also checked whether the pooling could be
+exploited by down-weighting clips judged for \emph{other} queries. It cannot: 70\% of relevant clips are also
+judged for some other query, and the penalty lowers the score.
+\item \textbf{Query understanding is the remaining lever.} Requests that refer to media score half as much as
+other requests (0.215 vs.\ 0.417). The 8B rewriter lacks the world knowledge to turn ``the Chidori sound from
+Naruto'' or ``the monolith sound from \emph{2001}'' into an acoustic description, and none of our rewriting
+variants fixed this (few-shot 0.316, thinking mode 0.313, 3 samples 0.333, against 0.328). Audio-side problems
+are smaller: long recordings are \emph{not} diluted by pooling (42\% of relevant clips over 10\,min reach the top
+10), while very short clips are under-retrieved.
+\end{enumerate}
+
+\subsection{Further Analysis and Discussion}
+\begin{itemize}
+\item \textbf{Statistical power.} With 279 queries, the standard error of a paired difference is about 0.007
+\ndcg{}. Most of our late ideas (rewrite variants, AF3 captions, PRF, the four rerankers) produced differences
+inside $\pm$0.007. Reporting them with paired bootstrap intervals, instead of as point estimates tuned on the
+same queries, kept us from shipping changes that are likely noise. One example is dropping BM25: +0.009 on one
+rewrite set, but with an interval of $\pm$0.02.
+\item \textbf{Leakage.} Our first LambdaMART run scored 0.242. A clip-popularity prior computed from \emph{all}
+training qrels contained each query's own labels, so the model relied almost entirely on it, and the prior was
+wrong on held-out folds. Computing the priors inside each fold fixed the run, after which the priors no longer
+helped. A second risk lies outside the models. The README states that clip ids are anonymous, and we did not
+de-anonymise clips through Freesound metadata, although that would likely have been an extremely strong (and
+illegitimate) signal.
+\item \textbf{Prompt sensitivity of audio-LLMs.} When we reused the Qwen2-Audio captioning prompt for Audio
+Flamingo~3, the prompt's list of example adjectives made AF3 describe about half of the clips as ``a train
+passing by''. We caught this by cross-checking the captions against the AST tags. Generated corpus text needs
+such sanity checks before it is indexed.
+\end{itemize}
+
+\subsection{Conclusion and Limitations}
+On a small, pool-judged benchmark of real sound requests, an LLM query rewriter and a diverse CLAP ensemble do
+most of the work. The best use of 279 labels was a conservative, residual linear adapter on the query side,
+trained through the frozen audio index with rewrite-view augmentation. It improved every CLAP model and the
+ensemble (+0.018, significant). Rerankers, from audio-LLM judges to a fine-tuned cross-encoder, did not: their
+evidence about the audio is weaker than the first stage's, and most of what they can reorder is unjudged.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item All conclusions rest on 279 training queries and an incomplete judgment pool. Unjudged-but-relevant clips
+are undercounted, so absolute scores understate the quality of all systems, possibly unevenly.
+\item The adapter assumes that test requests resemble the training requests.
+\item Hardware limited us to models of at most 8B parameters. A larger LLM could help the media-reference
+queries, but we did not test it.
+\item The rerankers were evaluated at $K\le 50$ with the fusion form fixed.
+\end{itemize}
+
+%======================================================================
+\section{Team Contributions}
+%======================================================================
+\begin{itemize}
+\item \todo{Member 1}: \todo{e.g.\ Task 1 pipeline, query rewriting, CLAP ensemble, adapter, report sections 1 and 3.}
+\item \todo{Member 2}: \todo{e.g.\ Task 2 \ldots}
+\item \todo{Member 3}: \todo{e.g.\ \ldots}
+\end{itemize}
+
+\begin{thebibliography}{99}\small
+\bibitem{buckley2004incomplete} C.~Buckley and E.~M. Voorhees. Retrieval evaluation with incomplete information. In \emph{SIGIR}, 2004.
+\bibitem{burges2010lambdamart} C.~J.~C. Burges. From RankNet to LambdaRank to LambdaMART: An overview. Microsoft Research Technical Report MSR-TR-2010-82, 2010.
+\bibitem{cao2007listnet} Z.~Cao, T.~Qin, T.-Y. Liu, M.-F. Tsai, and H.~Li. Learning to rank: From pairwise approach to listwise approach. In \emph{ICML}, 2007.
+\bibitem{chu2024qwen2audio} Y.~Chu et al. Qwen2-Audio technical report. \emph{arXiv:2407.10759}, 2024.
+\bibitem{drossos2020clotho} K.~Drossos, S.~Lipping, and T.~Virtanen. Clotho: An audio captioning dataset. In \emph{ICASSP}, 2020.
+\bibitem{elizalde2023msclap} B.~Elizalde, S.~Deshmukh, and H.~Wang. Natural language supervision for general-purpose audio representations. In \emph{ICASSP}, 2024.
+\bibitem{goel2025af3} A.~Goel et al. Audio Flamingo 3: Advancing audio intelligence with fully open large audio language models. \emph{arXiv:2507.08128}, 2025.
+\bibitem{gong2021ast} Y.~Gong, Y.-A. Chung, and J.~Glass. AST: Audio spectrogram transformer. In \emph{Interspeech}, 2021.
+\bibitem{hu2022lora} E.~J. Hu et al. LoRA: Low-rank adaptation of large language models. In \emph{ICLR}, 2022.
+\bibitem{ke2017lightgbm} G.~Ke et al. LightGBM: A highly efficient gradient boosting decision tree. In \emph{NeurIPS}, 2017.
+\bibitem{kim2019audiocaps} C.~D. Kim, B.~Kim, H.~Lee, and G.~Kim. AudioCaps: Generating captions for audios in the wild. In \emph{NAACL}, 2019.
+\bibitem{qwen3} A.~Yang et al. Qwen3 technical report. \emph{arXiv:2505.09388}, 2025.
+\bibitem{qwen3embedding} Y.~Zhang et al. Qwen3 Embedding: Advancing text embedding and reranking through foundation models. \emph{arXiv:2506.05176}, 2025.
+\bibitem{robertson2009bm25} S.~Robertson and H.~Zaragoza. The probabilistic relevance framework: BM25 and beyond. \emph{Foundations and Trends in IR}, 3(4), 2009.
+\bibitem{rocchio1971} J.~J. Rocchio. Relevance feedback in information retrieval. In \emph{The SMART Retrieval System}, 1971.
+\bibitem{wu2023clap} Y.~Wu, K.~Chen, T.~Zhang, Y.~Hui, T.~Berg-Kirkpatrick, and S.~Dubnov. Large-scale contrastive language-audio pretraining with feature fusion and keyword-to-caption augmentation. In \emph{ICASSP}, 2023.
+\end{thebibliography}
+
+\end{document}

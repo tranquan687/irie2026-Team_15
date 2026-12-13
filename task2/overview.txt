@@ -1,0 +1,29 @@
+Overview
+Goal: Given a text description of a short video, rank the 10 videos from a fixed corpus that are most likely to be the one being described.
+
+People often remember a short video they saw but not where they saw it: "the one where a dog steals a sandwich off the counter while the owner is filming", "the guy who explains a math trick on a whiteboard in under a minute". Your task is to find that video.
+
+You get 176 test queries to solve, 106 training queries and 60 development queries with their answers, and a closed corpus of 3,193 short vertical videos. Each query describes exactly one video in the corpus. For each test query, submit your top 10 videos, ranked from best to worst.
+
+The answer may depend on what is shown, what is said, or both. Many videos have little or no speech, and some can only be found by understanding what happens in them. About one third of the dev and test queries come from video categories that have no training queries.
+
+This is a course competition for IRIE. Teams have three members, and only open-source models that you run yourself are allowed (no model APIs). See the Rules tab for details.
+
+See the Data tab for the file formats and how to download the videos.
+Evaluation
+Submissions are evaluated with MRR@10 (mean reciprocal rank at 10).
+
+Each test query has exactly one correct video. For each query, your ranked list of up to 10 video_ids scores 1 / rank of the correct video if it is in your top 10, and 0 otherwise.
+
+
+where 1 / rank_q = 0 if the correct video is not in the top 10.
+
+The final score is the mean over all test queries. On Kaggle, this is computed with the MAP@10 metric, which equals MRR@10 when each query has a single correct answer. A repeated video_id counts only once, and an unknown video_id scores 0.
+
+Submission File
+For each query_id in queries/test.jsonl, list up to 10 video_ids separated by spaces, best first:
+
+query_id,video_ids
+q5a0d943f,6b0cd269b7d5 342ffa7f23f7 8169262a13d3 d6b828d7fb5c 0fcb6cd26a5a 19264fc016aa b0fdd17bec69 203e68446f19 77de95e73c6a bfa4d4b73daf
+q50114fd3,6b0cd269b7d5 342ffa7f23f7 8169262a13d3 d6b828d7fb5c 0fcb6cd26a5a 19264fc016aa b0fdd17bec69 203e68446f19 77de95e73c6a bfa4d4b73daf
+All 176 test queries must be present.

@@ -1,0 +1,68 @@
+{
+ "asr": {
+  "model": "faster-whisper large-v3 fp16, batched, VAD, + translation if non-English",
+  "sample_videos": 60,
+  "sample_audio_s": 2459.4,
+  "sample_time_s": 53.9,
+  "per_video_s": 0.898,
+  "extrapolated_corpus_min": 47.8,
+  "peak_gpu_mb": 5758,
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "measured_at": "2026-12-06 14:41:01"
+ },
+ "embed_and_first_stage": {
+  "bm25_index_full_corpus_s": 0.47,
+  "doc_sample": 200,
+  "doc_fields": "full + caption",
+  "doc_time_s": 12.74,
+  "extrapolated_corpus_min": 3.39,
+  "queries": 176,
+  "query_encode_ms": 3.2,
+  "bm25_ms": 6.6,
+  "fusion_topk_ms": 43.78,
+  "peak_gpu_mb": 9800,
+  "torch_peak_alloc_mb": 8465,
+  "index_bytes_fp32_per_field": 16348160,
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "measured_at": "2026-12-06 14:41:34"
+ },
+ "caption": {
+  "model": "Qwen3-VL-8B-Instruct-FP8, vLLM, 32 frames, greedy, max 768 tokens",
+  "sample_videos": 64,
+  "sample_time_s": 62.2,
+  "per_video_s": 0.971,
+  "mean_prompt_tokens": 3704,
+  "mean_generated_tokens": 412,
+  "extrapolated_corpus_min": 51.7,
+  "peak_gpu_mb": 22749,
+  "gpu_memory_utilization_setting": 0.9,
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "measured_at": "2026-12-06 14:43:19"
+ },
+ "rerank_32f_k40": {
+  "model": "Qwen3-VL-8B-Instruct-FP8, vLLM, 32 frames, 1 output token (Yes/No logprobs)",
+  "queries": 8,
+  "pairs": 320,
+  "time_s": 125.4,
+  "per_pair_s": 0.392,
+  "per_query_s": 15.68,
+  "peak_gpu_mb": 22799,
+  "gpu_memory_utilization_setting": 0.85,
+  "note": "queries processed one batch; full runs also share prefix-cache hits across queries",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "measured_at": "2026-12-06 14:46:11"
+ },
+ "rerank_64f_k5": {
+  "model": "Qwen3-VL-8B-Instruct-FP8, vLLM, 64 frames, 1 output token (Yes/No logprobs)",
+  "queries": 16,
+  "pairs": 80,
+  "time_s": 57.5,
+  "per_pair_s": 0.719,
+  "per_query_s": 3.59,
+  "peak_gpu_mb": 22921,
+  "gpu_memory_utilization_setting": 0.85,
+  "note": "queries processed one batch; full runs also share prefix-cache hits across queries",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "measured_at": "2026-12-06 14:47:39"
+ }
+}

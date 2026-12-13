@@ -1,0 +1,108 @@
+{
+ "audio_emb/larger_clap_general": {
+  "load_s": 0.835100329015404,
+  "per_window_ms": 64.65663930774119,
+  "sample_windows": 182,
+  "full_corpus_min": 12.69533112807498,
+  "peak_gb": 1.44
+ },
+ "audio_emb/clap-htsat-unfused": {
+  "load_s": 0.7625691900029778,
+  "per_window_ms": 56.287541989029826,
+  "sample_windows": 182,
+  "full_corpus_min": 11.052058869546007,
+  "peak_gb": 1.3
+ },
+ "audio_emb/clap-htsat-fused": {
+  "load_s": 0.6306258099793922,
+  "per_window_ms": 74.14170786812595,
+  "sample_windows": 182,
+  "full_corpus_min": 14.55772433990653,
+  "peak_gb": 1.15
+ },
+ "audio_emb/larger_clap_music_and_speech": {
+  "load_s": 0.7708311619935557,
+  "per_window_ms": 51.767200093548794,
+  "sample_windows": 182,
+  "full_corpus_min": 10.164489738368305,
+  "peak_gb": 1.44
+ },
+ "audio_tags/AST": {
+  "load_s": 0.47432702500373125,
+  "per_window_ms": 16.77118208237596,
+  "sample_windows": 182,
+  "full_corpus_min": 3.2930216018745204,
+  "peak_gb": 1.22
+ },
+ "captions/Qwen2-Audio-7B": {
+  "load_s": 11.223433131992351,
+  "per_segment_ms": 390.48748320844123,
+  "sample_segments": 48,
+  "full_corpus_min": 22.238262168720727,
+  "full_segments": 3417,
+  "peak_gb": 20.85
+ },
+ "query/clap_text_4models": {
+  "texts": 1458,
+  "total_s": 3.5311969179892913,
+  "per_query_ms": 17.655984589946456
+ },
+ "corpus/dense_doc_Qwen3-Embedding-4B": {
+  "segments": 3417,
+  "total_min": 0.19870053496658027,
+  "peak_gb": 8.63
+ },
+ "query/dense_Qwen3-Embedding-4B": {
+  "total_s": 2.607499653007835,
+  "per_query_ms": 13.037498265039176
+ },
+ "query/bm25": {
+  "total_s": 5.014883849013131
+ },
+ "query/clap_scoring_pooling_adapter": {
+  "matrices": 20,
+  "total_s": 0.40732923202449456
+ },
+ "query/fusion_and_ranking_all_479q": {
+  "total_s": 0.29811385000357404
+ },
+ "train/adapter_one_fit": {
+  "model": "msclap2023",
+  "seconds": 0.2071918039873708,
+  "params": 1048576,
+  "full_adapt2_5models_min": 0.517979509968427,
+  "peak_gb": 8.31
+ },
+ "query/rewrite_Qwen3-8B_base": {
+  "load_s": 10.532133842993062,
+  "per_query_ms": 387.3527708122613,
+  "sample_queries": 48,
+  "gen_tokens_per_query": 109.14583333333333,
+  "all_200_test_min": 1.2911759027075376,
+  "peak_gb": 19.11
+ },
+ "query/rewrite_Qwen3-8B_sample3": {
+  "load_s": 4.380186184978811,
+  "per_query_ms": 1697.3779393750494,
+  "sample_queries": 48,
+  "gen_tokens_per_query": 320.1458333333333,
+  "all_200_test_min": 5.657926464583498,
+  "peak_gb": 17.19
+ },
+ "query/rewrite_Qwen3-8B_fewshot": {
+  "load_s": 2.8088704959955066,
+  "per_query_ms": 991.0846237495813,
+  "sample_queries": 48,
+  "gen_tokens_per_query": 101.20833333333333,
+  "all_200_test_min": 3.303615412498604,
+  "peak_gb": 17.06
+ },
+ "query/rewrite_Qwen3-8B_think": {
+  "load_s": 2.7538503810064867,
+  "per_query_ms": 2062.617736187652,
+  "sample_queries": 48,
+  "gen_tokens_per_query": 645.0833333333334,
+  "all_200_test_min": 6.87539245395884,
+  "peak_gb": 21.88
+ }
+}

@@ -1,0 +1,61 @@
+% Numbers from src/benchmark_efficiency.py (results/efficiency.json): one RTX 4090 (24 GB),
+% bf16/fp16, model loading excluded. Corpus-side costs measured on a random sample
+% (60 clips / 48 caption segments) and extrapolated to the full corpus.
+All timings were measured on the RTX~4090 with \texttt{src/benchmark\_efficiency.py}, excluding model loading
+(Table~\ref{tab:eff}). Costs split into a one-off \emph{indexing} cost for the corpus and a per-query
+\emph{online} cost.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrr}
+\toprule
+Stage & Time & Peak GPU \\
+\midrule
+\multicolumn{3}{l}{\emph{Indexing, once for 2{,}239 clips (40\,h of audio)}} \\
+4 LAION CLAPs, 11{,}781 windows each & 48.5 min & 1.4 GB \\
+AST AudioSet tags & 3.3 min & 1.2 GB \\
+Qwen2-Audio captions, 3{,}417 segments & 22.2 min & 20.9 GB \\
+Qwen3-Embedding-4B over captions & 0.2 min & 8.6 GB \\
+Adapters: 5 CLAPs $\times$ 6 fits $\times$ 5 seeds & 0.5 min & $<$8.3 GB \\
+\midrule
+\multicolumn{3}{l}{\emph{Online, per query (batched over the 200 test queries)}} \\
+Qwen3-8B rewrite, greedy & 387 ms & 19.1 GB \\
+\quad + 3 extra views (sample$\times$3, few-shot, think) & 4{,}751 ms & 21.9 GB \\
+CLAP text encoders (4 LAION models) & 18 ms & -- \\
+Qwen3-Embedding-4B query encoding & 13 ms & -- \\
+BM25 over caption documents & 25 ms & CPU \\
+Window scoring, pooling, adapters, fusion & 3 ms & -- \\
+\midrule
+Total online, 7-source / adapter (1 rewrite) & $\approx$0.45 s & \\
+Total online, final (4 rewrites) & $\approx$5.2 s & \\
+\bottomrule
+\end{tabular}
+\caption{Cost of the pipeline on one RTX~4090. The CLAP indexing time is dominated by MP3 decoding and
+resampling on the CPU. The MS-CLAP model (16{,}065 windows) runs in a separate environment and was not timed.}
+\label{tab:eff}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Indexing} takes about 75 minutes for the corpus (plus MS-CLAP), much of it CPU audio decoding for the CLAP windows.
+The index itself is small: the window embeddings take 12\,MB per LAION model and 33\,MB for MS-CLAP in fp16.
+Scoring a query against all 2{,}239 clips is a single matrix product over about 60k window embeddings, so
+first-stage retrieval needs no approximate nearest-neighbour index at this corpus size.
+\item \textbf{Online cost is dominated by LLM rewriting.} Everything except generation takes about 60\,ms per
+query. Generating the four rewrite views that the final adapter averages over costs about 5.1\,s per query, so
+the 200 test queries take about 17 minutes.
+\item \textbf{A cheaper variant exists.} We compare three adapter variants on the training queries, each with its
+fusion weight fixed and chosen on all training queries:
+\begin{itemize}
+\item trained and applied with the single greedy rewrite: 0.343, at about 0.45\,s per query;
+\item trained on all four views but scored with the greedy rewrite only: 0.341;
+\item the final system, which averages over the four views at test time: 0.348, at about 5.2\,s per query.
+\end{itemize}
+The cheap variant keeps about 99\% of the accuracy at a twelfth of the online cost. Most of the final system's
+extra gain comes from averaging over views at test time. We submitted the more accurate variant because the
+competition has no latency budget. A deployed system would use the cheap one.
+\item \textbf{Learning is almost free.} The adapters have $D^2$ parameters (0.26M per LAION model, 1.05M for
+MS-CLAP), and one fit takes 0.2\,s. Every reranker we tried would add $K$=30--50 forward passes of a 0.6--7B
+model per query. The audio-LLM judges would add up to 30\,s of audio per pair. None of them improved
+accuracy (Section~\ref{sec:research}).
+\end{itemize}
