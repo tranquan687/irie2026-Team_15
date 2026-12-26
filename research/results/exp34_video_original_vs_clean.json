@@ -1,0 +1,24 @@
+{
+ "task": "video",
+ "n": 166,
+ "baseline_field_equals_clean": 166,
+ "baseline_field_equals_original": 133,
+ "original": {
+  "full": 0.6993187033849684,
+  "caption": 0.6678786574870912,
+  "bm25": 0.5423694779116467,
+  "fused": 0.7368545611015491
+ },
+ "baseline": {
+  "full": 0.6996199082042456,
+  "caption": 0.662557372346529,
+  "bm25": 0.5428284566838784,
+  "fused": 0.7295252438324727
+ },
+ "baseline_minus_original": [
+  -0.007329317269076306,
+  -0.023393574297188757,
+  0.007429718875502009
+ ],
+ "changed_queries": 5
+}

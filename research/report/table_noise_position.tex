@@ -1,0 +1,24 @@
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{Noise position (Exp.~3): one six-word distractor sentence per query. Scores are nDCG@10 (audio) and MRR@10 (video). $\Delta$ is the mean paired change from the clean query. Overlap is the share of the clean top 10 that is kept.}
+\label{tab:noise-position}
+\begin{tabular}{lccc}
+\toprule
+Condition & Score & $\Delta$ [95\% CI] & Overlap \\
+\midrule
+\multicolumn{4}{l}{\textit{Audio, all queries ($n=279$, baseline 0.289)}} \\
+Prefix & 0.282 & $-$0.007 [$-$0.018, $+$0.005] & 0.79 \\
+Suffix & 0.288 & 0.000 [$-$0.011, $+$0.010] & 0.84 \\
+\midrule
+\multicolumn{4}{l}{\textit{Audio, multi-sentence queries ($n=138$, baseline 0.298)}} \\
+Prefix & 0.291 & $-$0.008 [$-$0.020, $+$0.005] & 0.80 \\
+Middle & 0.301 & $+$0.003 [$-$0.010, $+$0.016] & 0.83 \\
+Suffix & 0.301 & $+$0.003 [$-$0.008, $+$0.014] & 0.85 \\
+\midrule
+\multicolumn{4}{l}{\textit{Video, all queries ($n=166$, baseline 0.730)}} \\
+Prefix & 0.718 & $-$0.012 [$-$0.035, $+$0.011] & 0.87 \\
+Suffix & 0.720 & $-$0.009 [$-$0.029, $+$0.009] & 0.90 \\
+\bottomrule
+\end{tabular}
+\end{table}
