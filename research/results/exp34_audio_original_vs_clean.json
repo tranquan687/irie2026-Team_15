@@ -1,0 +1,32 @@
+{
+ "task": "audio",
+ "n": 279,
+ "baseline_field_equals_clean": 279,
+ "baseline_field_equals_original": 1,
+ "original": {
+  "msclap2023": 0.18815788841877287,
+  "larger_clap_general": 0.192362361268943,
+  "clap-htsat-unfused": 0.20776050856098024,
+  "clap-htsat-fused": 0.1870567589622936,
+  "larger_clap_music_and_speech": 0.21133290451488168,
+  "bm25": 0.13287790741577993,
+  "dense": 0.16827935728039903,
+  "fused": 0.29850412321423214
+ },
+ "baseline": {
+  "msclap2023": 0.2210025994915729,
+  "larger_clap_general": 0.21952745319433767,
+  "clap-htsat-unfused": 0.2295337228214198,
+  "clap-htsat-fused": 0.20757058068400192,
+  "larger_clap_music_and_speech": 0.2221876268707181,
+  "bm25": 0.12584184617500466,
+  "dense": 0.17090480211755354,
+  "fused": 0.2886577259875774
+ },
+ "baseline_minus_original": [
+  -0.009846397226654742,
+  -0.02960636044727773,
+  0.010262417092743331
+ ],
+ "changed_queries": 171
+}

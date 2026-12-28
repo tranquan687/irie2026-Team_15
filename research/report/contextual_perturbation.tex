@@ -1,0 +1,125 @@
+% Contextual Perturbation (Exp. 3 and Exp. 4): method, results, analysis.
+% Usage: \input{contextual_perturbation} inside the Research Exploration section.
+% Needs: booktabs, graphicx. Files: table_noise_position.tex, table_noise_intensity.tex,
+%        figures/fig_exp4_per_source.pdf
+% Citation keys used here already exist in the Task 1 / Task 2 bibliographies.
+
+\subsection{Contextual Perturbation}
+\label{sec:contextual}
+
+Real search requests often contain text that has nothing to do with the target, such as a deadline or a
+personal remark. We ask two questions about such text. Does it matter \emph{where} it appears (Exp.~3)? And does it
+matter \emph{how much} of it there is (Exp.~4)? Our hypotheses were that the same distractor affects retrieval
+differently at the beginning, middle and end of a query (H3), and that scores fall as the amount of unrelated
+text grows (H4).
+
+\subsubsection{Method}
+
+\paragraph{Queries and retrievers.}
+Every variant starts from the clean version of a query: 279 audio requests (16.2 words on average) and 166 video
+descriptions (20.0 words). The media index, the fusion weights and the relevance labels never change. The audio
+retriever is an equal-weight fusion of seven sources: five CLAP models~\cite{wu2023clap,elizalde2023msclap}, and
+BM25~\cite{robertson2009bm25} and Qwen3-Embedding-4B~\cite{qwen3embedding} over generated clip descriptions. The
+video retriever fuses two dense scores (description, and description plus transcript) with BM25. Neither system uses
+query rewriting, a trained adapter or a reranker, so no later stage can hide the effect of an edit.
+
+\paragraph{Distractors.}
+We wrote 36 first-person sentences about everyday administration, each exactly six words long, for example
+``I need to renew my insurance.'' They avoid words about sounds, images, animals, vehicles and places. Each query
+gets its own random order of the sentences, with a fixed seed. Sentences that share a BM25 term with the query are
+removed first, so a distractor never repeats a query term.
+
+\paragraph{Exp.~3: position.}
+One sentence is placed before the query (\emph{prefix}), at the sentence boundary closest to its middle
+(\emph{middle}), or after it (\emph{suffix}). The wording is identical in all positions. The middle position needs at
+least two sentences. This holds for 138 of the 279 audio queries but only 3 of the 166 video queries, so we compare
+all three positions on the 138 audio queries and only prefix and suffix on video.
+
+\paragraph{Exp.~4: intensity.}
+We append distractor text equal to 50\%, 100\% or 200\% of the clean query's word count. The text is nested: the 50\%
+text is the beginning of the 100\% text, which is the beginning of the 200\% text. Levels therefore differ only
+in amount. To hit the exact word count, the last sentence may be cut.
+
+\paragraph{Evaluation.}
+We report nDCG@10 for audio and MRR@10 for video. For each variant we compute the mean paired change $\Delta$ from the
+clean query with a 95\% bootstrap interval over queries (10{,}000 resamples)~\cite{efron1993bootstrap}, and the
+\emph{top-10 overlap}, the share of the clean query's top 10 that is still in the variant's top 10. We do not correct
+for multiple comparisons. MS-CLAP reads only about 74 tokens of text, so it can miss appended noise. We therefore also
+report the audio fusion without MS-CLAP. We recomputed all corpus features for these experiments, and the clean
+baselines are 0.289 (audio) and 0.730 (video), within 0.01 of the values in the query-cleaning study (0.291 and 0.725).
+
+\subsubsection{Results}
+
+\input{table_noise_position}
+\input{table_noise_intensity}
+
+\begin{figure}[t]
+\centering
+\includegraphics[height=0.52\textheight]{figures/fig_exp4_per_source.pdf}
+\caption{Exp.~4, change in score for each retrieval source alone and for the fusion, relative to its own clean
+baseline (95\% CI). At 200\% noise, every audio source except BM25 loses more than the audio fusion. In video, the
+fusion loses about as much as the best-preserved source.}
+\label{fig:noise-per-source}
+\end{figure}
+
+\paragraph{Position changes the ranking, but not measurably the score.}
+No position changes the fused score significantly (Table~\ref{tab:noise-position}). The direct comparison of prefix
+and suffix is also inconclusive: $-$0.006 [$-$0.014, $+$0.001] for audio and $-$0.002 [$-$0.016, $+$0.010] for video.
+The ranking itself does depend on position. A distractor at the beginning displaces more of the clean top 10 than the
+same distractor at the end. The paired difference in overlap is $-$0.049 [$-$0.061, $-$0.038] for audio and $-$0.030
+[$-$0.043, $-$0.016] for video. On the multi-sentence audio queries, the middle position falls between the two (0.80,
+0.83 and 0.85). Some single sources also score lower with the distractor in front than at the end:
+\texttt{larger\_clap\_music\_and\_speech} for audio ($-$0.025 [$-$0.040, $-$0.011]) and the description score for video
+($-$0.029 [$-$0.052, $-$0.006]). H3 is thus supported for ranking stability, but not for the quality of the full systems.
+
+\paragraph{Only heavy noise lowers the score.}
+At 50\% and 100\% noise, neither system changes significantly (Table~\ref{tab:noise-intensity}). At 200\%, video
+MRR@10 drops by 0.037 [$-$0.071, $-$0.005]. Audio nDCG@10 drops by 0.011, but the interval includes 0. In both systems the
+step from 100\% to 200\% is a significant loss on its own: $-$0.016 [$-$0.029, $-$0.004] for audio and $-$0.025
+[$-$0.046, $-$0.006] for video. Top-10 overlap falls at every level, to 0.73 (audio) and 0.77 (video) at 200\%. H4
+is therefore only partly supported: rankings drift steadily, while scores fall only under heavy noise. The video result
+should be read with care. Its interval ends close to 0, and a paired sign-flip test gives $p = 0.028$, which would not
+survive a Bonferroni correction over the six fused comparisons with the full systems in Exp.~4.
+
+\paragraph{Most single sources are more fragile than the audio fusion.}
+Figure~\ref{fig:noise-per-source} shows each source alone. At 200\% noise, six of the seven audio sources drop
+significantly; MS-CLAP is the exception. The five CLAP models and the dense score lose between 0.015 and 0.057, compared
+with 0.011 for the fusion. BM25 loses slightly less (0.009), but it starts from a much lower score (0.126). All three video sources also drop significantly, but here fusion helps less: BM25 loses 0.102 and
+the description-plus-transcript score 0.089, while the description score loses 0.038, about the same as the
+fusion (0.037).
+
+\subsubsection{Analysis}
+
+\paragraph{Why can the ranking change while the score does not?}
+The two metrics see only part of the top 10. MRR@10 looks only at the position of one target video, and
+nDCG@10 gives no credit to clips that were never judged. At 200\% noise, 115 of 279 audio queries and 119 of 166 video
+queries keep exactly the same score, yet for 109 and 111 of them the set of top-10 items has changed. In
+addition, one third of the audio queries (93) already score 0 with the clean query, so noise cannot lower them
+further. A stable mean score is therefore not evidence of a stable system, and we recommend reporting overlap next to
+the score.
+
+\paragraph{Why does the audio fusion hold up better?}
+A plausible explanation is that the distractor pushes each source towards different wrong items. Averaging then cancels
+part of these errors, while the evidence for the correct item is shared. The video results fit this reading: its
+three sources are fewer and more alike, since all of them match text derived from the same descriptions. We did not test
+this explanation directly, and we compared the losses of the sources and the fusion only descriptively.
+
+\paragraph{Is the audio result caused by truncation?}
+Probably not. At 200\% noise, 31\% of the audio queries exceed the 74 usable tokens of MS-CLAP, which then never sees part of
+the noise. If this protected the fusion, removing MS-CLAP should expose a larger drop. Instead the change without MS-CLAP
+is $-$0.003 [$-$0.018, $+$0.011], and no noise level is significant.
+
+\paragraph{A failure case.}
+For the query ``A video that could help players who struggle against a blue robot character who fires lots of
+projectiles,'' the clean version ranks the target first. After 200\% noise (``I need to correct my details. My deadline
+was extended until Sunday. \ldots''), the target leaves the top 10 and only three of the ten clean results remain. This
+description is vague and names no title, so it has little evidence to set against the noise. Overall, 13 video queries lose
+their correct top result at 200\% noise and 6 gain it, which lowers the number of correct first results from 109 to 102.
+
+\paragraph{Limits of these experiments.}
+A non-significant change does not show that there is no effect: the intervals extend about 0.01 to 0.015 on each side for audio and 0.02 to 0.035 for video, so
+smaller effects could go unnoticed. The distractors cover one topic and one style, and they share no terms with the query.
+Distractors that are closer to the query, such as a second sound that is not wanted, may well be more harmful. Intensity
+was tested only at the end of the query, which Exp.~3 suggests is the least disruptive position, so noise at the
+beginning could cost more. Finally, our recomputed MS-CLAP baseline is lower than in the query-cleaning study (0.221
+compared with 0.240) for a reason we have not identified. The fused audio baseline still agrees within 0.01.
