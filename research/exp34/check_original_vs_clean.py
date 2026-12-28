@@ -12,6 +12,8 @@ sys.path.insert(0, str(RES))
 import metrics as M  # noqa: E402
 import retrievers as R  # noqa: E402
 
+if not os.environ.get("MSCLAP_PY"):
+    sys.exit("ERROR: MSCLAP_PY is not set. Run `source research/exp34/env.sh` first.")
 R.MSCLAP_PY = Path(os.environ["MSCLAP_PY"])
 task = sys.argv[1]
 labels = M.load_labels(task)
