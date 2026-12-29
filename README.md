@@ -10,7 +10,7 @@ Code, reports and results for the IRIE 2026 (Fall) course competition:
 
 All models are open-weight and run locally on one NVIDIA RTX 4090 (24 GB). No model APIs are used.
 Each task folder has its own README with the pipeline, the commands and the expected numbers.
-The reports are in `task1/report/report.pdf` and `task2/report/report.pdf`.
+The combined final report (both tasks, 3 pages) is `final_report/report.pdf`. The full per-task reports are `task1/report/report.pdf` and `task2/report/report.pdf`.
 
 ## What is not in this repository
 

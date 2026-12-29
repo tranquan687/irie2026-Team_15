@@ -1,0 +1,393 @@
+% IRIE 2026 final report -- Task 1 (audio retrieval) and Task 2 (short-video retrieval), combined.
+% Condensed from task1/report/report.tex and task2/report/report.tex; every number is taken from them.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=1.7cm,columnsep=0.65cm]{geometry}
+\usepackage{times}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[font=small,skip=4pt]{caption}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=*}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\ndcg}{nDCG@10}
+\newcommand{\mrr}{MRR@10}
+
+\title{\vspace{-8mm}IRIE 2026 Final Report: Audio and Short-Video Retrieval\\ with Open Models on One GPU\vspace{-2mm}}
+\author{\todo{Team name}: \todo{Member 1 (ID)}, \todo{Member 2 (ID)}, \todo{Member 3 (ID)}}
+\date{\vspace{-6mm}}
+
+\begin{document}
+\sloppy
+\maketitle
+
+
+%======================================================================
+\section{Task 1: Audio Retrieval (RWS-Bench)}
+%======================================================================
+
+\subsection{Baselines}
+Every baseline scores all clips and needs no training (Table~\ref{tab:t1base}). \emph{Zero-shot CLAP}
+\cite{wu2023clap,elizalde2023msclap} embeds 10\,s windows (7\,s for MS-CLAP) and scores a clip by the mean of the
+maximum and the mean of its window similarities. \emph{Text retrieval} searches clip descriptions built from
+Qwen2-Audio captions \cite{chu2024qwen2audio} and AST AudioSet tags \cite{gong2021ast}, with BM25
+\cite{robertson2009bm25} or Qwen3-Embedding-4B \cite{qwen3embedding}. \emph{Label matching} maps the query to
+AudioSet labels.
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+Baseline (zero-shot, \ndcg{}) & raw & rewritten & both \\
+\midrule
+Random & \multicolumn{3}{c}{0.001} \\
+MS-CLAP 2023 & \textbf{0.213} & \textbf{0.275} & \textbf{0.288} \\
+\texttt{larger\_clap\_general} & 0.192 & 0.261 & 0.275 \\
+\texttt{clap-htsat-unfused} & 0.208 & 0.248 & 0.263 \\
+\texttt{clap-htsat-fused} & 0.188 & 0.244 & 0.268 \\
+\texttt{larger\_clap\_music\_speech} & 0.211 & 0.232 & 0.247 \\
+BM25 (captions + tags) & 0.131 & 0.168 & 0.179 \\
+Dense, Qwen3-Emb.-4B & 0.176 & 0.181 & 0.188 \\
+AudioSet label matching & 0.103 & 0.105 & 0.106 \\
+\bottomrule
+\end{tabular}
+\caption{Task~1 baselines on the 279 training queries. ``raw'': title + body; ``rewritten'': mean over the three
+views of the Qwen3-8B rewrite; ``both'': $0.3\,$raw $+\,0.7\,$rewritten (z-scored).}
+\label{tab:t1base}
+\end{table}
+
+Three findings shaped the system.
+(i)~\textbf{The query, not the audio model, is the bottleneck.} Rewriting the request improves every CLAP model by
+0.02--0.07, more than the gap between the best and the worst model. CLAP models are trained on short
+AudioCaps/Clotho-style captions, whereas the requests are long and often describe a use case (``for my horror
+game'') rather than a sound.
+(ii)~\textbf{Audio--text embeddings beat text over generated descriptions} (0.25--0.29 vs.\ 0.18--0.19), but the two
+families fail on different queries, so they are complementary.
+(iii)~\textbf{Label matching is too coarse} for requests such as ``a squeaky hinge on an old wooden door''
+and only hurt the ensembles.
+
+\subsection{Final Method}
+Figure~\ref{fig:t1} shows the pipeline; corpus-side data is cached.
+\begin{enumerate}
+\item \textbf{Query rewriting.} Qwen3-8B \cite{qwen3} (greedy, thinking off, one in-context example) turns each
+request into JSON with 3--5 AudioCaps-style captions of what the sound \emph{sounds like} and 3--10 sound-event tags.
+Besides the raw request we build three views: \emph{joined}, \emph{tags} and \emph{caption-mean}.
+\item \textbf{Audio side.} Five CLAP models (MS-CLAP 2023 and four LAION checkpoints) score every clip with max+mean
+window pooling, once per view.
+\item \textbf{Text side.} BM25 and Qwen3-Embedding-4B (maximum over up to three 30\,s segments) match the queries
+against the caption documents. They catch specific nouns (``pinball'', ``hinge'') that CLAP misses.
+\item \textbf{Query-side adapter.} On top of each frozen CLAP model we learn a residual linear map
+$q' = (q + qW)/\lVert q + qW\rVert$ with $W_0 = 0$, so training starts at the zero-shot model. It is trained through
+the frozen window index with a listwise softmax loss over all clips, whose target is proportional to the graded
+relevance \cite{cao2007listnet}. Training data is scarce (about 5 relevant clips per query), so we add three
+sampled rewrites per query as label-free augmentation and bag five seeds.
+\item \textbf{Fusion.} Each source is z-scored per query; its score is $0.3\,$raw $+\,0.7\,$rewritten, and the
+final score is the equal-weight mean of 12 sources (5 zero-shot CLAPs, 5 adapted CLAPs, BM25, dense). Weights tuned
+by nested CV did no better than equal weights.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1cm, y=1cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=6.5mm, inner sep=2pt},
+  data/.style={box, fill=gray!12}, learn/.style={box, fill=orange!25}, arr/.style={-{Stealth[length=1.4mm]}}]
+\node[data] (q) at (0,0) {Request};
+\node[box] (rw) at (1.75,0) {Qwen3-8B\\rewrite};
+\node[box] (clap) at (4.0,0.55) {5 CLAPs};
+\node[learn] (ad) at (5.75,0.55) {adapters};
+\node[box] (txt) at (4.0,-0.55) {BM25 + dense};
+\node[box] (fuse) at (7.45,0) {z-score\\mean (12)};
+\draw[arr] (q) -- (rw); \draw[arr] (rw.east) -- ++(0.25,0) |- (clap.west); \draw[arr] (rw.east) -- ++(0.25,0) |- (txt.west);
+\draw[arr] (clap) -- (ad); \draw[arr] (ad.east) -- (fuse.north west);
+\draw[arr] (txt.east) -- (fuse.south west);
+\draw[arr] (clap.north) |- ++(0,0.3) -| (fuse.north);
+\end{tikzpicture}
+\caption{Task~1 pipeline. Orange: the only learned component.}
+\label{fig:t1}
+\end{figure}
+
+\subsection{Results}
+All numbers are \ndcg{} on the 279 training queries. A number is \emph{out-of-fold} (OOF) whenever anything was
+tuned or trained: each query is scored by a model chosen on the other four folds of a 5-fold split by query.
+Confidence intervals come from a paired bootstrap over queries.
+Table~\ref{tab:t1prog} traces the development. Query rewriting is the largest single step (+0.08), model diversity
+adds +0.04 and the caption branch +0.02. The adapter is the only learned component that significantly improves the
+first stage: +0.018 over the 7-source system, 95\% CI [+0.004, +0.032]. Its hyper-parameters were tuned on one CLAP
+model, yet it improves all five (Table~\ref{tab:t1adapt}). Captions from Audio Flamingo~3 \cite{goel2025af3}
+and an adapter on the dense source improved single sources but not the ensemble.
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+System (279 train queries) & \ndcg{} & R@30 \\
+\midrule
+Baseline: one CLAP, raw request & 0.192 & -- \\
++ Qwen3-8B query rewriting & 0.272 & -- \\
++ 5 CLAP models (equal weights) & 0.301 & -- \\
++ BM25, dense on clip captions (7 sources) & 0.328 & 0.577 \\
++ query adapter on 5 CLAPs (12 sources) & 0.343 & 0.619 \\
++ view augmentation, bagging (\textbf{final}) & \textbf{0.346} & 0.622 \\
+\bottomrule
+\end{tabular}
+\caption{Development of the Task~1 system. From the rewriting row on, scores are OOF (5-fold by query).}
+\label{tab:t1prog}
+\end{table}
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc}
+\toprule
+CLAP model (rewritten views) & zero-shot & adapter & + aug., bag \\
+\midrule
+MS-CLAP 2023 & 0.275 & 0.289 & \textbf{0.303} \\
+\texttt{larger\_clap\_general} & 0.261 & 0.270 & \textbf{0.275} \\
+\texttt{clap-htsat-unfused} & 0.248 & 0.271 & \textbf{0.284} \\
+\texttt{clap-htsat-fused} & 0.244 & 0.250 & \textbf{0.271} \\
+\texttt{l.\_clap\_music\_speech} & 0.232 & 0.253 & \textbf{0.273} \\
+\bottomrule
+\end{tabular}
+\caption{The adapter improves every CLAP model (OOF \ndcg{}), although it was tuned on one model only.}
+\label{tab:t1adapt}
+\end{table}
+
+\paragraph{Rerankers did not help.} Four rerankers on the top 30--50, an audio-LLM judge, a text cross-encoder,
+LambdaMART \cite{burges2010lambdamart} and a LoRA-fine-tuned cross-encoder, all stayed within $\pm$0.007 of the
+first stage. An error analysis explains why: 76\% of our top-10 slots hold clips that no annotator judged, while the
+order of the judged clips is already close to ideal (0.834 \ndcg{} on judged clips only). On this pool-judged
+benchmark, gains must come from recall, not from reordering. On Kaggle the submission scores 0.364 (public) and 0.375 (private).
+
+\subsection{Efficiency}
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrr}
+\toprule
+Stage & Time & Peak GPU \\
+\midrule
+\multicolumn{3}{l}{\emph{Indexing, once for 2{,}239 clips (40\,h of audio)}} \\
+4 LAION CLAPs, 11{,}781 windows each & 48.5 min & 1.4 GB \\
+AST AudioSet tags & 3.3 min & 1.2 GB \\
+Qwen2-Audio captions, 3{,}417 segments & 22.2 min & 20.9 GB \\
+Adapters: 5 CLAPs $\times$ 6 fits $\times$ 5 seeds & 0.5 min & $<$8.3 GB \\
+\midrule
+\multicolumn{3}{l}{\emph{Online, per query (batched over the 200 test queries)}} \\
+Qwen3-8B rewrite, greedy & 387 ms & 19.1 GB \\
+\quad + 3 extra views & 4{,}751 ms & 21.9 GB \\
+Text encoders, BM25, scoring, fusion & 59 ms & -- \\
+\midrule
+Total online: 1 rewrite / final (4 rewrites) & 0.45 / 5.2 s & \\
+\bottomrule
+\end{tabular}
+\caption{Task~1 cost on one RTX~4090 (MS-CLAP not timed).}
+\label{tab:t1cost}
+\end{table}
+Indexing (Table~\ref{tab:t1cost}) takes about 75 minutes, mostly CPU audio decoding for the CLAP windows (48.5\,min for four LAION models,
+22.2\,min of Qwen2-Audio captions). The index is tiny (12--33\,MB per CLAP model), so scoring a query is a matrix
+product over about 60k window embeddings. Online cost is dominated by LLM generation: everything else takes about
+60\,ms per query, whereas the four rewrite views of the final system take 5.1\,s (5.2\,s in total). A variant that
+trains and scores the adapter with the single greedy rewrite reaches 0.343 at 0.45\,s per query: 99\% of the
+accuracy at a twelfth of the cost. Each adapter fit takes 0.2\,s.
+
+%======================================================================
+\section{Task 2: Short-Video Retrieval}
+%======================================================================
+
+\subsection{Baselines}
+Dense retrieval uses Qwen3-Embedding-4B with a task instruction; BM25 uses lower-cased tokens without stop words
+(Table~\ref{tab:t2base}).
+(i)~\textbf{Speech is weak and incomplete.} After removing hallucinations, 2{,}199 videos have usable speech, and
+the target has none for 39\% of the labelled queries, so speech-only retrieval caps R@40 at 0.47.
+(ii)~\textbf{A generated visual description is the right document}: the same retriever scores 0.672 on Qwen3-VL
+descriptions against 0.288 on transcripts, and the answer is in the top 40 for 96\% of queries.
+(iii)~\textbf{The raw query beats every rewritten form.} The instruction is worth +0.06, while HyDE-style expansion
+\cite{gao2023hyde} with Qwen3-8B mostly paraphrased the query and rarely resolved indirect references.
+
+\begin{table}[h]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Baseline (zero-shot, \mrr{}) & train & dev & all & R@40 \\
+\midrule
+Random & \multicolumn{3}{c}{0.001} & -- \\
+BM25, transcript & 0.131 & 0.164 & 0.143 & 0.361 \\
+Dense, transcript & 0.285 & 0.293 & 0.288 & 0.470 \\
+BM25, desc.\ + transcript & 0.547 & 0.537 & 0.543 & 0.934 \\
+Dense, desc. & 0.640 & 0.731 & 0.672 & 0.964 \\
+Dense, desc.\ + transcript & \textbf{0.679} & 0.725 & \textbf{0.695} & \textbf{0.970} \\
+\quad raw query, no instruction & 0.607 & 0.684 & 0.635 & 0.958 \\
+\quad HyDE expansion as query & 0.638 & 0.673 & 0.651 & 0.946 \\
+\bottomrule
+\end{tabular}
+\caption{Task~2 single-source baselines (R@40 over all 166 queries). Transcripts: Whisper, English translation.}
+\label{tab:t2base}
+\end{table}
+
+\subsection{Final Method}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=1cm, y=1cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=6.5mm, inner sep=2pt},
+  data/.style={box, fill=gray!12}, learn/.style={box, fill=orange!25}, arr/.style={-{Stealth[length=1.4mm]}}]
+\node[data] (v) at (0,0.75) {Videos};
+\node[box] (asr) at (1.6,0.75) {Whisper\\ASR};
+\node[box] (vlm) at (3.55,0.75) {Qwen3-VL\\description};
+\node[data] (idx) at (5.6,0.75) {dense + BM25\\index};
+\node[data] (q) at (0,-0.55) {Query};
+\node[learn] (fs) at (2.3,-0.55) {first stage\\top-40};
+\node[learn] (rr) at (4.6,-0.55) {Qwen3-VL\\Yes/No judge};
+\node[box] (sp) at (6.75,-0.55) {64-frame\\top-5};
+\draw[arr] (v) -- (asr); \draw[arr] (asr) -- (vlm); \draw[arr] (vlm) -- (idx);
+\draw[arr] (q) -- (fs); \draw[arr] (fs) -- (rr); \draw[arr] (rr) -- (sp);
+\draw[arr] (idx.south) |- ++(0,-0.3) -| (fs.north);
+\end{tikzpicture}
+\caption{Task~2 pipeline. Top: indexing, once per corpus. Bottom: per query. Orange: settings chosen on the labels;
+nothing is trained.}
+\label{fig:t2}
+\end{figure}
+Figure~\ref{fig:t2} shows our \emph{describe once, verify on demand} pipeline.
+\begin{enumerate}
+\item \textbf{Transcription.} faster-whisper \cite{fasterwhisper} runs Whisper large-v3 \cite{radford2023whisper}
+with voice-activity filtering and translates non-English speech (33 languages) to English. We drop repeats,
+known hallucinations and short low-confidence transcripts.
+\item \textbf{Describe once.} Qwen3-VL-8B-Instruct \cite{qwen3vl} (FP8, vLLM \cite{kwon2023vllm}) watches 32 frames
+at native resolution plus the transcript and writes a structured description of about 300 words: format, people
+and objects, setting, events in order, on-screen text and topic. Two settings mattered: the pixel budget applies to
+the whole clip in vLLM, so a per-frame budget shrank frames and caused hallucinations; and a frequency penalty
+removed repetition loops (3{,}192 of 3{,}193 descriptions end normally).
+\item \textbf{First stage.} The description and the description+transcript document are embedded with
+Qwen3-Embedding-4B; the second is also indexed with BM25. The score is
+$z_\text{desc}+z_\text{desc+tr}+0.3\,z_\text{BM25}$, chosen from a grid of 96 combinations.
+\item \textbf{Verify on demand.} For each top-40 candidate the same VLM receives the video (32 frames), its
+transcript and the query, and is asked whether this is the described video. The score is
+$\log P(\text{Yes})-\log P(\text{No}) + 0.5\,z_\text{first}$ \cite{nogueira2020monot5}. The video comes first in the
+prompt and pairs are sorted by video, so vLLM reuses a video's encoding across queries.
+\item \textbf{Second look.} The top 5 are judged again with 64 frames and the two judgments are averaged.
+\end{enumerate}
+Nothing is trained by gradient descent; only three fusion weights, $K$ and $\alpha$ depend on the labels.
+
+\subsection{Results}
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Comparison (166 queries) & $\Delta$\mrr{} & 95\% CI \\
+\midrule
+Speech-only dense $\to$ first stage & +0.441 & [+0.367, +0.515] \\
+Dense, desc.\ $\to$ first stage & +0.057 & [+0.022, +0.092] \\
+First stage $\to$ judge, $K{=}40$ & +0.165 & [+0.115, +0.218] \\
+Judge alone $\to$ + $\alpha z_\text{first}$ & +0.012 & [$-$0.008, +0.032] \\
+$K{=}20 \to K{=}40$ & +0.013 & [$-$0.006, +0.037] \\
++ 64-frame look at top-5 & +0.006 & [$-$0.001, +0.016] \\
+\midrule
+First stage + transcript score & $-$0.020 & [$-$0.040, $-$0.002] \\
++ HyDE expansion, reranked ($K{=}40$) & $-$0.002 & [$-$0.010, +0.004] \\
++ second prompt at top-5 & $-$0.002 & [$-$0.013, +0.008] \\
+\bottomrule
+\end{tabular}
+\caption{Task~2 ablations with paired bootstrap 95\% CIs (in-sample settings). Lower block: components tried and dropped.}
+\label{tab:t2abl}
+\end{table}
+All numbers are \mrr{} on the 166 labelled train and dev queries. The few settings were chosen on these
+queries, so numbers are in-sample unless marked OOF (5-fold) or train$\to$dev; one query moved from rank 2 to
+rank 1 changes \mrr{} by 0.003. Table~\ref{tab:t2prog} traces the development. Describing every video is the largest step (+0.441 over speech-only
+retrieval, 95\% CI [+0.367, +0.515]), and verification the second (+0.165, [+0.115, +0.218]). The later refinements
+($K$ from 20 to 40, the 64-frame look) are each worth about one query and are not significant on their own. Table~\ref{tab:t2abl} gives the confidence intervals. Three
+ideas were dropped: a separate transcript score in the fusion significantly hurts ($-$0.020), and neither HyDE
+expansion nor a second judging prompt changed the final result. Settings transfer from train to dev: chosen on
+train alone, the final system scores 0.931 on dev (0.942 with all 166 queries). Most remaining errors are
+confusions between near-duplicate videos. On Kaggle it scores 0.899 (public) and 0.839 (private); the private score is 0.055 below our OOF estimate, so the 166 labelled queries overstate accuracy on unseen queries.
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+System (\mrr{}) & train & dev & all & OOF \\
+\midrule
+Speech only: dense over transcripts & 0.285 & 0.293 & 0.288 & -- \\
+Dense over VLM descriptions & 0.640 & 0.731 & 0.672 & -- \\
++ desc.\ + transcript doc., BM25 & 0.704 & 0.774 & 0.729 & 0.716 \\
++ VLM judge on top-20 & 0.857 & 0.922 & 0.881 & -- \\
++ judge on top-40 & 0.870 & 0.936 & 0.894 & 0.865 \\
++ 64-frame look at top-5 (\textbf{final}) & \textbf{0.876} & \textbf{0.942} & \textbf{0.900} & \textbf{0.894} \\
+\bottomrule
+\end{tabular}
+\caption{Development of the Task~2 system. ``all'': in-sample (166 queries); OOF: chosen by 5-fold CV.
+R@1: 0.861 (all), 0.900 (dev).}
+\label{tab:t2prog}
+\end{table}
+
+\subsection{Efficiency}
+Indexing takes about 1.7 hours on one RTX~4090: Whisper (47.8\,min, 0.90\,s per video) and the VLM descriptions
+(51.7\,min, 0.97\,s per video). The index is two 2{,}560-dimensional embeddings per video plus BM25, and the first
+stage answers in about 50\,ms. Online cost is dominated by the judge, one VLM prefill of about 4k tokens per
+candidate: the final system needs about 19\,s per query (Table~\ref{tab:t2cost}). Judging only the top 10 keeps
+82\% of the reranking gain at a fifth of the cost. We submitted the most accurate variant because the competition
+has no latency budget.
+
+\begin{table}[!t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Variant & VLM calls & s / query & \mrr{} \\
+\midrule
+First stage only & 0 & 0.05 & 0.729 \\
+Judge, $K=10$ & 10 & 3.9 & 0.865 \\
+Judge, $K=20$ & 20 & 7.9 & 0.881 \\
+Judge, $K=40$ & 40 & 15.7 & 0.894 \\
++ 64 frames on top-5 (final) & 45 & 19.3 & 0.900 \\
+\bottomrule
+\end{tabular}
+\caption{Task~2 accuracy--cost trade-off (in-sample \mrr{}; online time per query on one RTX~4090).}
+\label{tab:t2cost}
+\end{table}
+
+%======================================================================
+\section{Discussion and Limitations}
+%======================================================================
+Both tasks reward the same design: spend model capacity where the query and the index speak different languages.
+For audio, a text LLM moves the query towards the caption style of the index. For video, a VLM moves the index
+towards the language of the queries, and a second, query-time pass verifies the candidates on the media itself.
+Query-time verification paid off for video (+0.17) but not for audio, where the judgment pool is incomplete and
+most top-ranked clips are unjudged.
+\textbf{Limitations.} Conclusions rest on 279 (audio) and 166 (video) labelled queries; in Task~2 the same queries
+chose the settings, which OOF and train$\to$dev estimates mitigate but do not remove. Unjudged-but-relevant clips
+make Task~1 scores underestimate every system. Hardware limited us to models of at most 8B parameters, and the
+video judge's cost grows with $K$ and the number of frames.
+
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{burges2010lambdamart} C.~J.~C. Burges. From RankNet to LambdaRank to LambdaMART: An overview. MSR-TR-2010-82, 2010.
+\bibitem{cao2007listnet} Z.~Cao, T.~Qin, T.-Y. Liu, M.-F. Tsai, and H.~Li. Learning to rank: From pairwise approach to listwise approach. In \emph{ICML}, 2007.
+\bibitem{chu2024qwen2audio} Y.~Chu et al. Qwen2-Audio technical report. \emph{arXiv:2407.10759}, 2024.
+\bibitem{elizalde2023msclap} B.~Elizalde, S.~Deshmukh, and H.~Wang. Natural language supervision for general-purpose audio representations. In \emph{ICASSP}, 2024.
+\bibitem{fasterwhisper} SYSTRAN. faster-whisper. \url{https://github.com/SYSTRAN/faster-whisper}, software.
+\bibitem{gao2023hyde} L.~Gao, X.~Ma, J.~Lin, and J.~Callan. Precise zero-shot dense retrieval without relevance labels. In \emph{ACL}, 2023.
+\bibitem{goel2025af3} A.~Goel et al. Audio Flamingo 3: Advancing audio intelligence with fully open large audio language models. \emph{arXiv:2507.08128}, 2025.
+\bibitem{gong2021ast} Y.~Gong, Y.-A. Chung, and J.~Glass. AST: Audio spectrogram transformer. In \emph{Interspeech}, 2021.
+\bibitem{kwon2023vllm} W.~Kwon et al. Efficient memory management for large language model serving with PagedAttention. In \emph{SOSP}, 2023.
+\bibitem{nogueira2020monot5} R.~Nogueira, Z.~Jiang, R.~Pradeep, and J.~Lin. Document ranking with a pretrained sequence-to-sequence model. In \emph{Findings of EMNLP}, 2020.
+\bibitem{qwen3} A.~Yang et al. Qwen3 technical report. \emph{arXiv:2505.09388}, 2025.
+\bibitem{qwen3embedding} Y.~Zhang et al. Qwen3 Embedding: Advancing text embedding and reranking through foundation models. \emph{arXiv:2506.05176}, 2025.
+\bibitem{qwen3vl} S.~Bai et al. Qwen3-VL technical report. \emph{arXiv:2511.21631}, 2025.
+\bibitem{radford2023whisper} A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever. Robust speech recognition via large-scale weak supervision. In \emph{ICML}, 2023.
+\bibitem{robertson2009bm25} S.~Robertson and H.~Zaragoza. The probabilistic relevance framework: BM25 and beyond. \emph{Foundations and Trends in IR}, 3(4), 2009.
+\bibitem{wu2023clap} Y.~Wu, K.~Chen, T.~Zhang, Y.~Hui, T.~Berg-Kirkpatrick, and S.~Dubnov. Large-scale contrastive language-audio pretraining with feature fusion and keyword-to-caption augmentation. In \emph{ICASSP}, 2023.
+\end{thebibliography}}
+\end{document}

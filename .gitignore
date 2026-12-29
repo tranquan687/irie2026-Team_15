@@ -6,6 +6,7 @@
 !/task1/
 !/task2/
 !/research/
+!/final_report/
 
 # ---- Task 1
 /task1/*
@@ -34,6 +35,11 @@
 !/task2/report/report.tex
 !/task2/report/report.pdf
 !/task2/report/efficiency_table.tex
+
+# ---- Combined final report (source and PDF only)
+/final_report/*
+!/final_report/report.tex
+!/final_report/report.pdf
 
 # ---- Research exploration
 /research/cache/
