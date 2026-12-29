@@ -1,9 +1,9 @@
-% IRIE 2026 final report -- Task 1 (audio retrieval) and Task 2 (short-video retrieval), combined.
-% Condensed from task1/report/report.tex and task2/report/report.tex; every number is taken from them.
+% IRIE 2026 final report -- Task 1, Task 2 and research exploration (Exp. 1 and 2).
 \documentclass[10pt,twocolumn]{article}
 \usepackage[margin=1.7cm,columnsep=0.65cm]{geometry}
 \usepackage{times}
 \usepackage[T1]{fontenc}
+\usepackage{CJKutf8}
 \usepackage{microtype}
 \usepackage{booktabs}
 \usepackage{xcolor}
@@ -11,6 +11,9 @@
 \usepackage{amsmath,amssymb}
 \usepackage{enumitem}
 \usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{placeins}
 \usetikzlibrary{arrows.meta}
 \usepackage[hidelinks]{hyperref}
 \setlist{nosep,leftmargin=*}
@@ -18,12 +21,11 @@
 \setlength{\floatsep}{6pt plus 2pt minus 2pt}
 \setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
 
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 \newcommand{\ndcg}{nDCG@10}
 \newcommand{\mrr}{MRR@10}
 
 \title{\vspace{-8mm}IRIE 2026 Final Report: Audio and Short-Video Retrieval\\ with Open Models on One GPU\vspace{-2mm}}
-\author{\todo{Team name}: \todo{Member 1 (ID)}, \todo{Member 2 (ID)}, \todo{Member 3 (ID)}}
+\author{Team 15 \quad \begin{CJK}{UTF8}{bsmi}蔡佳豫\end{CJK} (R15944041)}
 \date{\vspace{-6mm}}
 
 \begin{document}
@@ -215,7 +217,7 @@ descriptions against 0.288 on transcripts, and the answer is in the top 40 for 9
 (iii)~\textbf{The raw query beats every rewritten form.} The instruction is worth +0.06, while HyDE-style expansion
 \cite{gao2023hyde} with Qwen3-8B mostly paraphrased the query and rarely resolved indirect references.
 
-\begin{table}[h]
+\begin{table}[ht]
 \centering\footnotesize
 \setlength{\tabcolsep}{3pt}
 \begin{tabular}{lcccc}
@@ -359,6 +361,136 @@ Judge, $K=40$ & 40 & 15.7 & 0.894 \\
 \end{table}
 
 %======================================================================
+\FloatBarrier
+\section{Research Exploration}
+\label{sec:research}
+\subsection{Introduction \& Motivation}
+Retrieval benchmarks usually score one wording per information need, but real queries vary in two ways. First, people
+\emph{phrase} the same need differently: someone looking for a sound or recalling a short video writes from memory, so
+neither grammar nor word choice can be expected to match the index. Second, people \emph{add} text that does not describe
+the target. A forum post may mention a class project or a deadline next to the sound it asks for. Rewording is known to
+change the effectiveness of text retrieval pipelines~\cite{penha2022robustness}, and irrelevant context can distract
+language models~\cite{shi2023distracted}. It is less clear how audio and video retrieval react, although their queries
+must match media through embeddings or machine-generated text. A system that works for only one phrasing, or only for
+clean input, is less useful than its benchmark score suggests.
+
+\subsection{Research Question \& Methodology}
+\textbf{RQ:} \emph{How do controlled query edits change retrieval rankings when the search target stays the same?} We
+study two kinds of edits with four experiments, each changing one factor:
+\begin{itemize}
+\item \textbf{Linguistic perturbation} (same meaning, new wording). H1 (Exp.~1, syntax): a new sentence structure shifts
+relevant items in the ranking. H2 (Exp.~2, word choice): replacing more content words lowers the overlap with the clean
+top 10.
+\item \textbf{Contextual perturbation} (same request, added unrelated text). H3 (Exp.~3, noise position): the same
+distractor has a different effect at the beginning, middle or end. H4 (Exp.~4, noise intensity): scores fall as more
+unrelated text is added.
+\end{itemize}
+All experiments start from clean queries written by Qwen3-8B with a fixed prompt, and keep the index, retrieval settings
+and relevance labels fixed. We use 279 audio queries (nDCG@10) and 166 video queries (MRR@10). The rest of this part covers
+Exp.~1 and~2.
+
+\textbf{Exp.~1 (syntax)} rewrites the sentence into one of five structures: active, passive, fronting, relative clause
+or sentence splitting. \textbf{Exp.~2 (lexical)} replaces words by near-synonyms (``grabs'' $\to$ ``seizes'') at four
+nominal levels, 10--25\%. Both sets were generated with ChatGPT (chat interface), instructed to keep the meaning; in
+Exp.~2 it was told to replace only content words, not function words such as ``the'' or ``of''. Realised rates are lower (8--14\% of all words), so we read the levels as ordered steps.
+
+We use a \emph{single} retriever per task (one CLAP model for audio; BM25 over speech transcripts for video) and the
+\emph{full} fused first stage (audio: five CLAP models, BM25 and dense caption search; video: dense search and BM25
+over visual descriptions and transcripts). Besides the score, we track \emph{top-10 overlap}, the share of the clean
+top 10 that survives rewording. Intervals are 95\% paired bootstrap CIs~\cite{efron1993bootstrap}.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\definecolor{sA}{HTML}{257DE0}\definecolor{sB}{HTML}{F47230}\definecolor{sC}{HTML}{00B894}\definecolor{sD}{HTML}{6A4CE2}
+\begin{axis}[width=\columnwidth,height=4.7cm,ymin=0.65,ymax=0.94,xmin=0.6,xmax=6.75,
+ xtick={1,2,3,4,5},xticklabels={syntax,10\%,15\%,20\%,25\%},ytick={0.7,0.8,0.9},
+ ylabel={Top-10 overlap},xlabel={Exp.~1 \hspace{1.6cm} Exp.~2: nominal replacement level},
+ axis lines=left,axis line style={gray!60},tick style={gray!60},ymajorgrids,grid style={gray!20},
+ tick label style={font=\footnotesize},label style={font=\footnotesize},clip=false,
+ every axis plot/.append style={line width=1.1pt,mark size=2.3pt}]
+\addplot[only marks,mark=*,sA] coordinates {(1,0.817)};
+\addplot[mark=*,sA,solid] coordinates {(2,0.867) (3,0.866) (4,0.837) (5,0.824)};
+\addplot[only marks,mark=square*,sB] coordinates {(1,0.698)};
+\addplot[mark=square*,sB,solid] coordinates {(2,0.822) (3,0.812) (4,0.777) (5,0.766)};
+\addplot[only marks,mark=triangle*,sC] coordinates {(1,0.845)};
+\addplot[mark=triangle*,sC,solid] coordinates {(2,0.854) (3,0.821) (4,0.785) (5,0.771)};
+\addplot[only marks,mark=diamond*,sD] coordinates {(1,0.887)};
+\addplot[mark=diamond*,sD,solid] coordinates {(2,0.916) (3,0.895) (4,0.881) (5,0.875)};
+\node[anchor=west,font=\scriptsize] at (axis cs:5.1,0.760) {Audio, single};
+\node[anchor=west,font=\scriptsize] at (axis cs:5.1,0.781) {Video, single};
+\node[anchor=west,font=\scriptsize] at (axis cs:5.1,0.824) {Audio, full};
+\node[anchor=west,font=\scriptsize] at (axis cs:5.1,0.875) {Video, full};
+\end{axis}
+\end{tikzpicture}
+\caption{Share of the clean top 10 kept after rewording (1 = unchanged list). Syntax is a separate condition, so it is
+not joined to the lexical levels.}
+\label{fig:overlap}
+\end{figure}
+
+\begin{table}[!t]
+\centering\small\setlength{\tabcolsep}{5pt}
+\caption{Score change from the clean query. Bold: 95\% CI excludes 0 (not corrected for multiple tests).}
+\label{tab:ling}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Audio (nDCG@10)} & \multicolumn{2}{c}{Video (MRR@10)}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+& Single & Full & Single & Full\\
+\midrule
+Clean score & 0.220 & 0.281 & 0.140 & 0.736\\
+\midrule
+Syntax & $-0.010$ & $+0.001$ & $+0.010$ & $\mathbf{-0.020}$\\
+Lexical 10\% & $+0.002$ & $+0.002$ & $-0.001$ & $-0.009$\\
+Lexical 15\% & $\mathbf{-0.013}$ & $-0.004$ & $-0.009$ & $-0.004$\\
+Lexical 20\% & $\mathbf{-0.014}$ & $-0.005$ & $-0.012$ & $-0.009$\\
+Lexical 25\% & $-0.012$ & $-0.007$ & $-0.015$ & $-0.011$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection[Experiments \& Results: Linguistic Perturbation]{Experiments \& Results:\\Linguistic Perturbation}
+\textbf{Observation 1: average scores hide unstable rankings.} Mean scores barely move (Table~\ref{tab:ling}), but the
+result lists do (Figure~\ref{fig:overlap}). At the 25\% level, 37\% of the audio and 58\% of the video queries keep
+exactly the same score in the full system although their top 10 has changed.
+
+\textbf{Observation 2: more replaced words, less stable results.} Overlap falls from the lowest to the highest lexical
+level for every retriever, which supports H2. The decline is gradual; we see no level at which retrieval suddenly breaks, and no lexical
+level changes the score of a full system significantly.
+
+\textbf{Observation 3: only a new sentence structure hurts a full system.} Syntactic rewriting is the only change that
+significantly lowers a full system (video, $-0.020$ [$-0.039$, $-0.003$]; 17 queries lose, 7 gain, 142 tie). Dropping
+the rewrites flagged for review does not remove the effect ($-0.024$). Audio shows no such drop, and the gap
+between the syntactic and lexical changes on video is itself not significant. H1
+therefore holds for the video score, and for audio only in the ranking.
+
+\textbf{Observation 4: keyword search is sensitive to words, embeddings also to structure.} We scored each source
+separately. In both tasks, BM25 rankings change more under 25\% lexical replacement than under syntactic rewriting. All
+six audio embedding sources show the reverse; the two video embedding sources react about equally to both. This fits
+how the methods work: BM25 ignores word order, whereas an encoder reads the whole sentence.
+
+\textbf{Observation 5: fusion is a good compromise, not the most stable option.} In both tasks the full system keeps
+more of its top 10 than its sources do on average (all CIs above 0) and has the best clean score. Yet dense caption
+search alone is more stable on audio (overlap 0.86--0.93) with a much lower score (0.180 vs.\ 0.281), so stability alone
+does not make a good retriever.
+
+\subsection{Further Analysis \& Discussion}
+\textbf{Passive voice disturbs rankings most} in all four systems of Figure~\ref{fig:overlap} (overlap 0.62--0.80,
+against 0.72--0.91 for the other structures together). It moves the actor to the end and can make the sentence
+unnatural, as in ``The ring is stepped into by a cat \dots'', where the correct video drops out of first place.
+
+\textbf{Which word is replaced may matter more than how many.} In the largest losses, one changed word can be enough if it
+names the key object or sound. Replacing only ``bicycle'' by ``bike'' in ``A rusty bicycle chain squeaks'' cuts nDCG@10
+from 1.00 to 0.39, whereas four replacements in another query (\mbox{``giant'' $\to$ ``huge''}, ``smashes'' $\to$ ``crashes'',
+\dots) raise it from 0.12 to 0.32. These are selected cases, not a tested effect.
+
+\textbf{Limitations.} About 10\% of the audio and 7\% of the video syntactic variants equal the clean query, and
+automatic checks flagged others whose meaning may have shifted (49 audio, 33 video); some unflagged rewrites are also
+awkward, so part of the syntax effect may come from rewriting quality. CIs are not corrected for multiple tests. A small
+mean change is not proof of robustness, only a sign that no large average effect was found.
+
+%======================================================================
+\FloatBarrier
 \section{Discussion and Limitations}
 %======================================================================
 Both tasks reward the same design: spend model capacity where the query and the index speak different languages.
@@ -376,6 +508,7 @@ video judge's cost grows with $K$ and the number of frames.
 \bibitem{burges2010lambdamart} C.~J.~C. Burges. From RankNet to LambdaRank to LambdaMART: An overview. MSR-TR-2010-82, 2010.
 \bibitem{cao2007listnet} Z.~Cao, T.~Qin, T.-Y. Liu, M.-F. Tsai, and H.~Li. Learning to rank: From pairwise approach to listwise approach. In \emph{ICML}, 2007.
 \bibitem{chu2024qwen2audio} Y.~Chu et al. Qwen2-Audio technical report. \emph{arXiv:2407.10759}, 2024.
+\bibitem{efron1993bootstrap} B.~Efron and R.~J. Tibshirani. \emph{An Introduction to the Bootstrap}. Chapman \& Hall, 1993.
 \bibitem{elizalde2023msclap} B.~Elizalde, S.~Deshmukh, and H.~Wang. Natural language supervision for general-purpose audio representations. In \emph{ICASSP}, 2024.
 \bibitem{fasterwhisper} SYSTRAN. faster-whisper. \url{https://github.com/SYSTRAN/faster-whisper}, software.
 \bibitem{gao2023hyde} L.~Gao, X.~Ma, J.~Lin, and J.~Callan. Precise zero-shot dense retrieval without relevance labels. In \emph{ACL}, 2023.
@@ -383,11 +516,13 @@ video judge's cost grows with $K$ and the number of frames.
 \bibitem{gong2021ast} Y.~Gong, Y.-A. Chung, and J.~Glass. AST: Audio spectrogram transformer. In \emph{Interspeech}, 2021.
 \bibitem{kwon2023vllm} W.~Kwon et al. Efficient memory management for large language model serving with PagedAttention. In \emph{SOSP}, 2023.
 \bibitem{nogueira2020monot5} R.~Nogueira, Z.~Jiang, R.~Pradeep, and J.~Lin. Document ranking with a pretrained sequence-to-sequence model. In \emph{Findings of EMNLP}, 2020.
+\bibitem{penha2022robustness} G.~Penha, A.~C{\^a}mara, and C.~Hauff. Evaluating the robustness of retrieval pipelines with query variation generators. In \emph{ECIR}, 2022.
 \bibitem{qwen3} A.~Yang et al. Qwen3 technical report. \emph{arXiv:2505.09388}, 2025.
 \bibitem{qwen3embedding} Y.~Zhang et al. Qwen3 Embedding: Advancing text embedding and reranking through foundation models. \emph{arXiv:2506.05176}, 2025.
 \bibitem{qwen3vl} S.~Bai et al. Qwen3-VL technical report. \emph{arXiv:2511.21631}, 2025.
 \bibitem{radford2023whisper} A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever. Robust speech recognition via large-scale weak supervision. In \emph{ICML}, 2023.
 \bibitem{robertson2009bm25} S.~Robertson and H.~Zaragoza. The probabilistic relevance framework: BM25 and beyond. \emph{Foundations and Trends in IR}, 3(4), 2009.
+\bibitem{shi2023distracted} F.~Shi, X.~Chen, K.~Misra, N.~Scales, D.~Dohan, E.~H. Chi, N.~Sch{\"a}rli, and D.~Zhou. Large language models can be easily distracted by irrelevant context. In \emph{ICML}, 2023.
 \bibitem{wu2023clap} Y.~Wu, K.~Chen, T.~Zhang, Y.~Hui, T.~Berg-Kirkpatrick, and S.~Dubnov. Large-scale contrastive language-audio pretraining with feature fusion and keyword-to-caption augmentation. In \emph{ICASSP}, 2023.
 \end{thebibliography}}
 \end{document}
