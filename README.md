@@ -8,9 +8,10 @@ Code, reports and results for the IRIE 2026 (Fall) course competition:
 | [`task2/`](task2/) | **Task 2, short-video retrieval.** Rank 10 of 3,193 short vertical videos for a remembered description. | MRR@10 | 0.900 on the 166 train + dev queries (0.894 out-of-fold) |
 | [`research/`](research/) | **Research exploration.** Robustness of both retrievers under controlled query perturbations. This folder holds query cleaning, the baseline query sets and a fixed retriever per benchmark. | nDCG@10 / MRR@10 | see [`research/README.md`](research/README.md) |
 
-All models are open-weight and run locally on one NVIDIA RTX 4090 (24 GB). No model APIs are used.
+All retrieval models are open-weight and run locally on one 24 GB GPU. No model APIs are used in the two retrieval systems.
+In the research part, the query variants of Exp. 1 and 2 were written with ChatGPT (chat interface).
 Each task folder has its own README with the pipeline, the commands and the expected numbers.
-The combined final report (both tasks, 3 pages) is `final_report/report.pdf`. The full per-task reports are `task1/report/report.pdf` and `task2/report/report.pdf`.
+The final report (both tasks and the research part) is `final_report/report.pdf`. Earlier per-task drafts are `task1/report/report.pdf` and `task2/report/report.pdf`.
 
 ## What is not in this repository
 
@@ -32,6 +33,25 @@ task2/data/                     # Kaggle Task 2 files: queries/{train,dev,test}.
 task2/data/videos/videos/       # <video_id>.mp4
 task2/features/                 # created by the Task 2 scripts
 ```
+
+## System requirements
+
+| | Task 1 and Task 2 | Research part (Exp. 3, 4 and rescoring) |
+|---|---|---|
+| OS | Linux (vLLM needs Linux; exact version not recorded) | Ubuntu 24.04.5 LTS |
+| GPU | 1 x NVIDIA RTX 4090 (24 GB) | 1 x NVIDIA RTX 3090 (24 GB), driver 595.99.02 |
+| Python | 3.11 | 3.11.18 |
+| CUDA | from the PyTorch wheels (12.4 for `irie`, 13.0 for `vllm`) | from the PyTorch wheels (12.4 for `irie` and `msclap`, 13.0 for `vllm`) |
+
+The features take about 25 GB of disk, on top of the model weights and the competition data.
+
+## How to run (overview)
+
+1. Create the three environments below (`requirements/` lists the exact versions used on the RTX 3090 machine).
+2. Download the competition data into the layout above.
+3. Task 1: follow "Reproducing the final submission" in [`task1/README.md`](task1/README.md) (output: `task1/runs/ensemble_12models_adapt2_test.csv`).
+4. Task 2: follow "Reproducing the final submission" in [`task2/README.md`](task2/README.md) (output: `task2/submissions/rerank_qwen3vl8b_k40_top5_f64.csv`).
+5. Research part: follow [`research/README.md`](research/README.md). It needs the features of steps 3 and 4, or `research/exp34/build_features.sh`.
 
 ## Environments
 

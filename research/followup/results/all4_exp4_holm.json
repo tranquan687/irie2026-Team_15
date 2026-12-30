@@ -1,0 +1,18 @@
+{
+ "p": {
+  "audio exp4/50": 0.76942,
+  "audio exp4/100": 0.33131,
+  "audio exp4/200": 0.14392,
+  "video exp4/50": 0.40074,
+  "video exp4/100": 0.35447,
+  "video exp4/200": 0.02762
+ },
+ "p_holm": {
+  "video exp4/200": 0.16571999999999998,
+  "audio exp4/200": 0.7196,
+  "audio exp4/100": 1.0,
+  "video exp4/100": 1.0,
+  "video exp4/50": 1.0,
+  "audio exp4/50": 1.0
+ }
+}

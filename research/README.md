@@ -103,3 +103,25 @@ If data or an environment is missing, the scripts stop or skip that step with a 
 **Report section:** `report/contextual_perturbation.tex`, with a compiled preview next to it. Its two tables, `report/table_noise_position.tex` and `report/table_noise_intensity.tex`, have no generator script: update them by hand if the results change. `report/figures/fig_exp4_per_source.pdf` is a copy of the file in `results/figures/`.
 
 **Not tested:** nobody has yet rerun the whole pipeline from start to end on a second machine.
+
+## Follow-up checks and the comparison of all four experiments
+
+The code is in `followup/`. It needs the same files and environments as Exp. 3 and 4 (steps 1 and 2 above) and a GPU. Run from the repository root:
+
+```bash
+source research/exp34/env.sh
+python research/followup/run_all4.py
+python research/followup/run_followup.py
+```
+
+| Script | What it does | Output in `followup/results/` |
+|---|---|---|
+| `run_all4.py` | Exp. 1-4 for every source, each variant paired with its own clean set; fusion compared with its components; words really changed; Holm correction for Exp. 4 | `all4_audio.json`, `all4_video.json`, `all4_exp4_holm.json` |
+| `run_followup.py` | Exp. 4 with the noise in front of the query, three seeds at 200%, two other distractor pools, LAION CLAP text cut at 77 tokens, 200% noise on audio clean version v1 | `followup_audio.json`, `followup_video.json` |
+| `followup_variants.py` | the noise generator and the two extra pools (imported by `run_followup.py`) | |
+
+- Audio Exp. 1 and 2 start from clean version v1 (0.281), Exp. 3 and 4 from v3 (0.289). Compare changes, not scores.
+- The component mean uses the fusion weights: 1/7 per audio source, and 1 : 1 : 0.3 for the video sources (`..._weighted_components`). The plain mean is kept as `..._mean_components`.
+- The two extra pools were written after the main results were known, so those results are exploratory.
+- `run_all4.py` prints how many Exp. 3 and 4 values differ from `results/exp34_<task>.json`; this should be 0.
+- New query texts are embedded on the first run and added to `research/cache/` (not in git). Set `IRIE_EMB_CACHE` to use another folder.
